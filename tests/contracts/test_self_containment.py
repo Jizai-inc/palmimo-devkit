@@ -329,12 +329,12 @@ def test_the_lockfile_resolves_no_lerobot_package() -> None:
 
 def test_the_lockfile_resolves_no_gpl_distance_package() -> None:
     """``distance`` (0.1.3, GPL-2.0) is a declared dependency of g2p-en, which
-    piper-plus pulls in for the speech extra — but current g2p-en never imports
-    it (dead, pre-2013 edit-distance utility). It is dropped via a
-    ``[[tool.uv.dependency-metadata]]`` override on g2p-en in each pyproject.toml
-    whose resolution reaches piper-plus (its declared deps replaced with the
-    ones it actually uses) so it never resolves into any GPL-clean lockfile in
-    this tree.
+    piper-plus 1.x pulls in for the speech extra — but g2p-en never imports it
+    (dead, pre-2013 edit-distance utility). piper-plus 2.x bundles its English
+    G2P and declares neither package. A pyproject.toml whose resolution still
+    reaches g2p-en drops ``distance`` with a ``[[tool.uv.dependency-metadata]]``
+    override on g2p-en (its declared deps replaced with the ones it actually
+    uses) so it never resolves into any GPL-clean lockfile in this tree.
     """
     offenders = [
         f"{lock_path.relative_to(SOFTWARE_ROOT).as_posix()}: {pkg['name']}"

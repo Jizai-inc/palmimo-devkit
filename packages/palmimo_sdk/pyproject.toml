@@ -39,7 +39,9 @@ hardware = ["dynamixel-sdk>=3.7.31"]
 face = ["pyserial"]
 # Speaker (piper-plus TTS). Opt-in so `import palmimo_sdk` stays dependency-free.
 # io/tts/piper.py imports nltk itself to fetch English phonemization data.
-speech = ["piper-plus", "nltk>=3.9"]
+# piper-plus 2.x leaves ONNX Runtime to an extra; `cpu` is the provider every
+# supported host (Pi, macOS, Linux) has a wheel for.
+speech = ["piper-plus[cpu]>=2.0.2", "nltk>=3.9"]
 # Mic streaming capture (MicStream) + GTCRN noise removal (sherpa-onnx
 # OnlineSpeechDenoiser). Lazy-imported, so `import palmimo_sdk` stays
 # dependency-free without it. sherpa-onnx-core is pinned separately because
