@@ -49,8 +49,8 @@ overridden.
 |-----|--------|-------------|
 | `O` | Look Up | Tip the chin up (neck pitch ticks decrease) |
 | `L` | Look Down | Tip the chin down (neck pitch ticks increase) |
-| `N` | Look Left | Increase neck yaw |
-| `M` | Look Right | Decrease neck yaw |
+| `N` | Look Left | Decrease neck yaw |
+| `M` | Look Right | Increase neck yaw |
 
 ### System
 
