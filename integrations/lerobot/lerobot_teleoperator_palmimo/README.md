@@ -47,8 +47,8 @@ overridden.
 
 | Key | Action | Description |
 |-----|--------|-------------|
-| `O` | Look Up | Increase neck pitch |
-| `L` | Look Down | Decrease neck pitch |
+| `O` | Look Up | Tip the chin up (neck pitch ticks decrease) |
+| `L` | Look Down | Tip the chin down (neck pitch ticks increase) |
 | `N` | Look Left | Increase neck yaw |
 | `M` | Look Right | Decrease neck yaw |
 
