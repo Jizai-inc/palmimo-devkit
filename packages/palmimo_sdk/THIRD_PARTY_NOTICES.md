@@ -149,6 +149,14 @@ Applies to piper-plus text-to-speech (`palmimo_sdk.io.speaker`).
   Keith Ito) for the text-normalization code it derives from. The wheel carries
   both texts and a `NOTICE.txt` beside the bundled source.
 
+### onnxruntime
+
+- License: MIT
+- Copyright (c) Microsoft Corporation
+- Source: https://github.com/microsoft/onnxruntime
+- Installed through piper-plus's `cpu` extra; piper-plus runs its voice models
+  on it. The wheel carries its `LICENSE` and `ThirdPartyNotices.txt`.
+
 ### nltk
 
 - License: Apache-2.0
