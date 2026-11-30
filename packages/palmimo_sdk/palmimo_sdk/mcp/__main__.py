@@ -511,10 +511,10 @@ def _stop_signals_raise_keyboard_interrupt() -> Iterator[_ShutdownRequest]:
     out), and on the stdio transport that cancellation never completes while
     the peer holds stdin open: the transport reads stdin on a worker thread
     that cannot be cancelled, and the cancellation waits for it, so the park
-    would never be reached. The cost is that an in-flight
-    tool call is no longer drained by :mod:`palmimo_sdk.mcp.server`'s shield
-    loop on Ctrl-C, just as it never was on SIGTERM -- a drain would need that
-    same cooperative path.
+    would never be reached. An in-flight tool call's worker thread still runs
+    to completion before the park, because ``asyncio.Runner`` joins the
+    default executor on the way out; what is lost, on Ctrl-C as on SIGTERM,
+    is the call's reply to the client.
 
     The yielded :class:`_ShutdownRequest` timestamps the first such signal, so
     :func:`_park_and_close` can measure the whole shutdown against
