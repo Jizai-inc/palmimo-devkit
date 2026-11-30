@@ -409,6 +409,48 @@
       }
     },
     {
+      "name": "thumbnail: variation selector alone",
+      "input": {
+        "thumbnail": "️"
+      },
+      "expected": {
+        "ok": false,
+        "path": "thumbnail"
+      }
+    },
+    {
+      "name": "thumbnail: starts with a combining mark",
+      "input": {
+        "thumbnail": "⃣"
+      },
+      "expected": {
+        "ok": false,
+        "path": "thumbnail"
+      }
+    },
+    {
+      "name": "thumbnail: starts with ZWJ",
+      "input": {
+        "thumbnail": "‍💃"
+      },
+      "expected": {
+        "ok": false,
+        "path": "thumbnail"
+      }
+    },
+    {
+      "name": "thumbnail: emoji with trailing variation selector",
+      "input": {
+        "thumbnail": "🕹️"
+      },
+      "expected": {
+        "ok": true,
+        "thumbnail": {
+          "emoji": "🕹️"
+        }
+      }
+    },
+    {
       "name": "thumbnail: 17 code points rejected",
       "input": {
         "thumbnail": "😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀"

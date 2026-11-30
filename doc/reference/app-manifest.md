@@ -130,7 +130,8 @@ are forbidden. The spelling is preserved.
 
 An emoji is 1–16 code points with no ASCII characters or characters in Unicode
 categories Cc, Zs, Zl, or Zp. Cf characters are forbidden except U+200D (ZWJ);
-U+FE0E and U+FE0F variation selectors (Mn) are allowed. This rule supports ZWJ
+U+FE0E and U+FE0F variation selectors (Mn) are allowed, but the first code point
+may not be a combining mark (Mn, Mc, Me) or U+200D. This rule supports ZWJ
 sequences, but excludes keycaps containing ASCII, such as `1️⃣` and `#️⃣`,
 and subdivision flags containing Cf tag characters. Unsupported image
 extensions such as `.svg` or `.gif` fail emoji validation.

@@ -280,11 +280,16 @@ def _check_thumbnail(raw: dict, errors: list[str]) -> Thumbnail | None:
                 and not any(c in "\\:" or unicodedata.category(c) in {"Cc", "Cf", "Zl", "Zp"} for c in value)
             ):
                 return Thumbnail(path=value)
-        elif 1 <= len(value) <= 16 and all(
-            ord(c) > 127
-            and unicodedata.category(c) not in {"Cc", "Zs", "Zl", "Zp"}
-            and (unicodedata.category(c) != "Cf" or c == "\u200d")
-            for c in value
+        elif (
+            1 <= len(value) <= 16
+            and unicodedata.category(value[0]) not in {"Mn", "Mc", "Me"}
+            and value[0] != "\u200d"
+            and all(
+                ord(c) > 127
+                and unicodedata.category(c) not in {"Cc", "Zs", "Zl", "Zp"}
+                and (unicodedata.category(c) != "Cf" or c == "\u200d")
+                for c in value
+            )
         ):
             return Thumbnail(emoji=value)
     errors.append("'thumbnail' must be an emoji or a relative image path (.png / .jpg / .jpeg / .webp)")
