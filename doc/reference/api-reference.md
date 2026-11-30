@@ -1101,7 +1101,10 @@ is set to where it is, its profile is restored, and its torque is turned on, as
 so a servo that never rebooted is left as it was. An axis is not re-armed when a
 hardware error is latched on it (the servo shut itself down; reboot or
 power-cycle it), when the overload guard cut its torque, or when a failed
-`limp()` exit left it limp. Each attempt is recorded as a `ReArm` (frozen
+`limp()` exit left it limp. An attempt that fails on the bus (a write raises,
+or the servo does not answer the hardware-error read) is tried again on a later
+`step()`, up to `REARM_ATTEMPTS` (3) attempts `REARM_RETRY_INTERVAL_S` (0.5 s)
+apart, since a servo that just rebooted may miss a reply. Each attempt is recorded as a `ReArm` (frozen
 dataclass: `motor`, `armed`, `reason`, `at`) and logged.
 
 | Member | Returns |

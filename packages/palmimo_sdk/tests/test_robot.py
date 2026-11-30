@@ -28,6 +28,7 @@ from palmimo_sdk.io.base import ServoPositions, ServoTelemetry
 from palmimo_sdk.kinematics import LEG_MOTORS, leg_motors
 from palmimo_sdk.overload import OVERLOAD_POLL_INTERVAL_S, SOFT_RETURN_GAIN
 from palmimo_sdk.rail import RAIL_CONSECUTIVE
+from palmimo_sdk.rearm import REARM_RETRY_INTERVAL_S
 from palmimo_sdk.robot import NeckPitchDegrees, NeckPitchNormalized, NeckYawDegrees, NeckYawNormalized
 from palmimo_sdk.telemetry import RECHECK_INTERVAL_S
 from palmimo_sdk.thermal import NECK_COOL_C, NECK_HOT_C, NECK_MOTORS, NECK_STALE_S, NECK_WARM_C
@@ -2789,12 +2790,16 @@ class _RearmDriver(_OverloadDriver):
         self.latched: dict[str, int] = {}
         self.log: list[tuple[str, tuple[str, ...] | None]] = []
         self.gains: list[tuple[int | None, tuple[str, ...] | None]] = []
+        self.arm_failures = 0
 
     def read_hardware_errors(self, motors: Sequence[str] | None = None) -> HardwareErrorRead:
         asked = list(motors if motors is not None else LEG_MOTORS)
         return HardwareErrorRead(errors={m: self.latched.get(m, 0) for m in asked if m not in self.silent})
 
     def arm(self, motors: Sequence[str]) -> None:
+        if self.arm_failures:
+            self.arm_failures -= 1
+            raise ConnectionError("no status packet")
         self.log.append(("arm", tuple(motors)))
 
     def set_position_p_gain(self, value: int | None, motors: list[str] | None = None) -> None:
@@ -2852,6 +2857,20 @@ def test_a_motor_with_a_latched_hardware_error_is_not_rearmed() -> None:
     (rearm,) = robot.drain_rearms()
     assert not rearm.armed
     assert "Overload" in robot.unarmed_motors["leg_1_yaw"]
+
+
+def test_a_rearm_that_fails_on_the_bus_is_tried_again() -> None:
+    driver = _RearmDriver()
+    driver.arm_failures = 1
+    robot, clock = _overload_robot(driver)
+
+    _silence_then_answer(robot, clock, driver, "leg_1_yaw")
+    _poll_steps(robot, clock, round(REARM_RETRY_INTERVAL_S / _POLL_DT) + 1)
+
+    assert ("arm", ("leg_1_yaw",)) in driver.log
+    failed, retried = robot.drain_rearms()
+    assert (failed.armed, retried.armed) == (False, True)
+    assert robot.unarmed_motors == {}
 
 
 def test_an_arm_whose_torque_the_overload_guard_cut_is_not_rearmed() -> None:

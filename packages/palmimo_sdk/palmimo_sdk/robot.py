@@ -2718,7 +2718,8 @@ class Palmimo:
         return self._rearmer.unarmed
 
     def _rearm_rejoined(self, driver: ServoDriver) -> None:
-        rejoined = [motor for poller in self._pollers for motor in poller.take_rejoined()]
+        taken = [motor for poller in self._pollers for motor in poller.take_rejoined()]
+        rejoined = list(dict.fromkeys([*taken, *self._rearmer.due()]))
         if not rejoined:
             return
         excluded = {
