@@ -201,8 +201,8 @@ Raise `MotionCancelled` if `cancel()` ran since *checkpoint* (from
 Control neck. Returns `False` (without changing the neck target) while
 `robot.neck_lock_active` is `True` (see [Neck Thermal Guard](#neck-thermal-guard));
 `True` otherwise. Can be called during any leg motion. Positive pitch tips the chin
-DOWN (verified on hardware 2026-07); for yaw, which sign turns which way is not
-yet verified on hardware. Each axis accepts three forms, and pitch/yaw each have
+DOWN (verified on hardware 2026-07); positive yaw turns the head to the robot's
+own right, as seen from behind the robot (verified on hardware 2026-11). Each axis accepts three forms, and pitch/yaw each have
 their own dedicated value-object types (so passing a yaw value as `pitch=`
 raises `TypeError` instead of being silently accepted):
 
@@ -343,8 +343,8 @@ Set Position_P_Gain on all motors (`None` restores per-motor defaults captured a
 connect). No-op compute-only or on drivers without gain control.
 
 ### `robot.read_p_gain() -> dict[str, int] | None`
-Read live Position_P_Gain back from the servos, one entry per motor. `None` if no
-driver is attached.
+Read live Position_P_Gain back from the servos, one entry per motor that answered;
+a servo that does not answer is left out. `None` if no driver is attached.
 
 ### `robot.set_iir(enabled: bool, alpha: float | None = None) -> None`
 Enable/disable the command-side IIR low-pass on the goal stream. *alpha* in (0, 1]:
@@ -602,7 +602,7 @@ that outlive their connect deadline retain reservations until late cleanup
 closes the orphaned handle. These paths log the delayed cleanup; another
 process remains blocked while the device is still owned.
 
-LeRobot plugin scripts open LeRobot's `DynamixelMotorsBus` directly and therefore do not participate in SDK reservations.
+LeRobot plugin scripts open LeRobot's `SerialMotorsBus` directly and therefore do not participate in SDK reservations.
 
 ### `robot.connect() -> Palmimo`
 Open whichever resources are attached and return `self`, in this order: the
@@ -1546,9 +1546,7 @@ tick) in one sweep, with the same `silent` / `unreached` bookkeeping. The
 [Rail Undervoltage Guard](#rail-undervoltage-guard) reads `voltage`.
 `ServoDriver.set_torque_enabled(enabled, motors=None)` switches torque on the
 named motors (every motor when `None`). Both are optional capabilities; the
-defaults raise `NotImplementedError`. On `DynamixelDriver`, switching torque on
-(which `connect()` also does) raises `RuntimeError` naming any servo that has a
-hardware error latched, because torque does not take on a servo that has shut down.
+defaults raise `NotImplementedError`.
 
 `ServoDriver.read_hardware_errors(motors=None)` returns a `HardwareErrorRead`
 (`palmimo_sdk.io.base.HardwareErrorRead`) in one sweep; `None` selects all motors.
@@ -1590,6 +1588,8 @@ The bundled hardware backend (Dynamixel serial bus; needs the `palmimo-sdk[hardw
 - `connect_timeout` bounds the whole connect sequence (see `DynamixelConnectTimeoutError` below).
 
 `connect()` seeds each motor's Goal_Position from its present position before enabling torque. If any motor's position cannot be read after four attempts, `connect()` raises `ConnectionError` naming the motors and torque stays off.
+
+Switching torque on (which `connect()` also does) raises `RuntimeError` naming any servo that has a hardware error latched, because torque does not take on a servo that has shut down.
 
 ```python
 from palmimo_sdk import SUPPORTED_MOTOR_MODELS, palmimo_motor_ids

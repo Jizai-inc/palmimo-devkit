@@ -39,7 +39,7 @@ NLTK_RESOURCE_FILES = {
 
 def _touch_voice_model(data_dir: Path, name: str) -> None:
     """Create dummy files satisfying piper's standard voice-file naming
-    convention, so ``piper.download.find_voice`` resolves ``name`` locally
+    convention, so ``piper_plus.download.find_voice`` resolves ``name`` locally
     without any network access or real model content."""
     data_dir.mkdir(parents=True, exist_ok=True)
     (data_dir / f"{name}.onnx").write_bytes(b"")
@@ -493,6 +493,63 @@ def test_ensure_refuses_a_repository_name_piper_would_reject(
         ensure_piper_voice(CATALOGUE_JA, data_dir=str(tmp_path))
 
     assert downloads.calls == []
+
+
+def test_ensure_refuses_a_revision_piper_would_reject(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, downloads: _FakeDownloads
+) -> None:
+    import piper_plus.download as piper_download
+
+    tampered = dict(piper_download.PIPER_PLUS_VOICES[CATALOGUE_JA])
+    tampered["revision"] = "../evil"
+    monkeypatch.setattr(
+        piper_download, "PIPER_PLUS_VOICES", {**piper_download.PIPER_PLUS_VOICES, CATALOGUE_JA: tampered}
+    )
+
+    with pytest.raises(RuntimeError, match="unusable revision"):
+        ensure_piper_voice(CATALOGUE_JA, data_dir=str(tmp_path))
+
+    assert downloads.calls == []
+
+
+@pytest.mark.parametrize("file_path", ["../../../evil/repo/resolve/main/x.onnx", "/abs/x.onnx", "a//x.onnx"])
+def test_voice_file_urls_refuse_a_file_path_that_leaves_the_repository(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, file_path: str
+) -> None:
+    import piper_plus.download as piper_download
+
+    from palmimo_sdk.io.tts.piper import _voice_file_urls
+
+    planted = {"source": "piper-plus", "repo": "owner/voice", "files": {file_path: {}}}
+    monkeypatch.setattr(piper_download, "PIPER_PLUS_VOICES", {"planted": planted})
+
+    with pytest.raises(RuntimeError, match="unusable file path"):
+        _voice_file_urls("planted", tmp_path)
+
+
+def test_voice_file_urls_keep_the_catalogue_path_and_pinned_revision(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """piper-plus 2 catalogue files can sit in a subdirectory of their repo
+    and pin a revision; the URL has to carry both, as piper-plus's own does."""
+    import piper_plus.download as piper_download
+
+    from palmimo_sdk.io.tts.piper import _voice_file_urls
+
+    pinned = {
+        "source": "piper-plus",
+        "repo": "owner/voice",
+        "revision": "abc123",
+        "files": {"releases/v1/base.onnx": {}, "releases/v1/base.onnx.json": {}},
+    }
+    monkeypatch.setattr(piper_download, "PIPER_PLUS_VOICES", {"pinned": pinned})
+
+    urls = _voice_file_urls("pinned", tmp_path)
+
+    assert urls == {
+        "base.onnx": "https://huggingface.co/owner/voice/resolve/abc123/releases/v1/base.onnx",
+        "base.onnx.json": "https://huggingface.co/owner/voice/resolve/abc123/releases/v1/base.onnx.json",
+    }
 
 
 def test_preflight_is_a_noop_when_piper_plus_is_not_importable(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
