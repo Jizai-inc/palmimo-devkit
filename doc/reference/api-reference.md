@@ -201,8 +201,8 @@ Raise `MotionCancelled` if `cancel()` ran since *checkpoint* (from
 Control neck. Returns `False` (without changing the neck target) while
 `robot.neck_lock_active` is `True` (see [Neck Thermal Guard](#neck-thermal-guard));
 `True` otherwise. Can be called during any leg motion. Positive pitch tips the chin
-DOWN (verified on hardware 2026-07); for yaw, which sign turns which way is not
-yet verified on hardware. Each axis accepts three forms, and pitch/yaw each have
+DOWN (verified on hardware 2026-07); positive yaw turns the head to the robot's
+own right, as seen from behind the robot (verified on hardware 2026-11). Each axis accepts three forms, and pitch/yaw each have
 their own dedicated value-object types (so passing a yaw value as `pitch=`
 raises `TypeError` instead of being silently accepted):
 
@@ -261,6 +261,34 @@ Wake from limp: glide to neutral while ramping leg Position_P_Gain from
 of snapping. The neck is held at full gain the whole time so the head can't drop.
 Falls back to a plain glide if the driver can't ramp gain.
 
+When `neck_pitch1` reads more than 200 ticks below its target, the head may be
+resting with its shade caught on the torso plate edge, and gliding every joint
+together would push it into the edge until the neck latches Overload. The neck
+then rises first and alone, while the legs hold where they lie at *start_gain*:
+
+1. `neck_pitch2` pushes the head forward, `neck_pitch1` held: its goal eases
+   400 ticks ahead (1.5 s), and the push holds until `neck_pitch2` reads 250
+   ticks past where it started. The servo trails its goal by up to a second
+   under the head's weight, so this step waits on the read position.
+2. The three neck joints glide in a straight line from there to their targets
+   (1.6 s), then hold for 0.2 s.
+
+The legs then glide as usual, so waking from a drooped pose takes about 3-4 s
+longer. `wake()` stops instead, rewriting every goal to the pose read at that
+moment and raising `WakeAbortedError` with the legs not risen, when any of:
+
+- **The head could not get forward.** `neck_pitch2` has not read 250 ticks
+  past its start 3 s after the push began.
+- **The head did not clear the plate.** After the hold, `neck_pitch1` still
+  reads more than 200 ticks below its target.
+- In both cases `latched` is empty; free the head by hand and call `wake()`
+  again.
+- **A neck servo latched an error.** When the driver supports
+  `read_hardware_errors()`, the neck is read every 6 frames during these steps
+  (about ten times a second at the default `fps=60`). A bit that was not set at
+  the first read stops the wake, with the new bits in `latched`. Power-cycle the
+  robot to clear a latched error.
+
 Reads the starting pose per motor, re-asking each motor the
 first sweep missed up to three times. If some still do not answer, `wake()` raises `RuntimeError`
 naming them and writes nothing to the driver, not even a gain: gliding from a
@@ -315,8 +343,8 @@ Set Position_P_Gain on all motors (`None` restores per-motor defaults captured a
 connect). No-op compute-only or on drivers without gain control.
 
 ### `robot.read_p_gain() -> dict[str, int] | None`
-Read live Position_P_Gain back from the servos, one entry per motor. `None` if no
-driver is attached.
+Read live Position_P_Gain back from the servos, one entry per motor that answered;
+a servo that does not answer is left out. `None` if no driver is attached.
 
 ### `robot.set_iir(enabled: bool, alpha: float | None = None) -> None`
 Enable/disable the command-side IIR low-pass on the goal stream. *alpha* in (0, 1]:
@@ -574,7 +602,7 @@ that outlive their connect deadline retain reservations until late cleanup
 closes the orphaned handle. These paths log the delayed cleanup; another
 process remains blocked while the device is still owned.
 
-LeRobot plugin scripts open LeRobot's `DynamixelMotorsBus` directly and therefore do not participate in SDK reservations.
+LeRobot plugin scripts open LeRobot's `SerialMotorsBus` directly and therefore do not participate in SDK reservations.
 
 ### `robot.connect() -> Palmimo`
 Open whichever resources are attached and return `self`, in this order: the
@@ -1518,9 +1546,7 @@ tick) in one sweep, with the same `silent` / `unreached` bookkeeping. The
 [Rail Undervoltage Guard](#rail-undervoltage-guard) reads `voltage`.
 `ServoDriver.set_torque_enabled(enabled, motors=None)` switches torque on the
 named motors (every motor when `None`). Both are optional capabilities; the
-defaults raise `NotImplementedError`. On `DynamixelDriver`, switching torque on
-(which `connect()` also does) raises `RuntimeError` naming any servo that has a
-hardware error latched, because torque does not take on a servo that has shut down.
+defaults raise `NotImplementedError`.
 
 `ServoDriver.read_hardware_errors(motors=None)` returns a `HardwareErrorRead`
 (`palmimo_sdk.io.base.HardwareErrorRead`) in one sweep; `None` selects all motors.
@@ -1562,6 +1588,8 @@ The bundled hardware backend (Dynamixel serial bus; needs the `palmimo-sdk[hardw
 - `connect_timeout` bounds the whole connect sequence (see `DynamixelConnectTimeoutError` below).
 
 `connect()` seeds each motor's Goal_Position from its present position before enabling torque. If any motor's position cannot be read after four attempts, `connect()` raises `ConnectionError` naming the motors and torque stays off.
+
+Switching torque on (which `connect()` also does) raises `RuntimeError` naming any servo that has a hardware error latched, because torque does not take on a servo that has shut down.
 
 ```python
 from palmimo_sdk import SUPPORTED_MOTOR_MODELS, palmimo_motor_ids

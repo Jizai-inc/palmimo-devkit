@@ -116,7 +116,7 @@ t.join()                 # the worker thread's run() raised MotionCancelled
 `cancel_checkpoint()` で得た *checkpoint* 以降に `cancel()` が実行されていれば、 `MotionCancelled` を送出します。
 
 ### `robot.look(pitch: float | NeckPitchDegrees | NeckPitchNormalized = 0.0, yaw: float | NeckYawDegrees | NeckYawNormalized = 0.0) -> bool`
-首を制御します。`robot.neck_lock_active` が `True` の間は、首の目標値を変えずに `False` を返します（[首のサーマルガード（過熱保護）](#首のサーマルガード過熱保護)を参照）。それ以外は `True` を返します。脚のどのモーション中でも呼べます。ピッチが正なら顎が下がります（2026-07 に実機で検証済み）。ヨーは、符号と回転方向の対応がまだ実機で検証されていません。各軸は 3 種類の形式を受け付けます。ピッチとヨーにはそれぞれ専用の値オブジェクト型があり、ヨーの値を `pitch=` に渡すと、黙って受け入れるのではなく `TypeError` を送出します。
+首を制御します。`robot.neck_lock_active` が `True` の間は、首の目標値を変えずに `False` を返します（[首のサーマルガード（過熱保護）](#首のサーマルガード過熱保護)を参照）。それ以外は `True` を返します。脚のどのモーション中でも呼べます。ピッチが正なら顎が下がります（2026-07 に実機で検証済み）。ヨーが正なら、頭はロボット自身から見て右（ロボットの後ろから見て右）を向きます（2026-11 に実機で検証済み）。各軸は 3 種類の形式を受け付けます。ピッチとヨーにはそれぞれ専用の値オブジェクト型があり、ヨーの値を `pitch=` に渡すと、黙って受け入れるのではなく `TypeError` を送出します。
 
 - 通常の `float`/`int` — 正規化された [-1, 1] の値です。後方互換性のために維持している従来の契約です。範囲外の値は従来どおりエンジンがクランプします。
 - `NeckPitchNormalized(value)` / `NeckYawNormalized(value)` — 同じ正規化された [-1, 1] の値で、その軸の首の機械的可動域に対する割合を明示します。自己検証し、[-1, 1] の範囲外では構築時に `ValueError` を送出します。
@@ -134,6 +134,18 @@ t.join()                 # the worker thread's run() raised MotionCancelled
 
 ### `robot.wake(duration=1.5, start_gain=300) -> None`
 脱力状態から起こします。脚の Position_P_Gain を *start_gain* からデフォルトへ徐々に上げながらニュートラル姿勢へ滑らかに移動します。急に動かず、柔らかく力を入れて立ち上がります。頭が落ちないよう、首は全期間にわたりフルゲインで保持します。ドライバーがゲインを徐々に変えられない場合は、通常の滑らかな移動にフォールバックします。
+
+`neck_pitch1` の読み取り値が目標より 200 tick を超えて下がっている場合は、頭のシェードが天板の縁に引っかかっている可能性があります。そのまま全関節を一緒に動かすと、頭を縁へ押し付け続け、首が Overload をラッチします。この場合は、脚を *start_gain* で今の位置に保持したまま、首だけを先に上げます。
+
+1. `neck_pitch1` を保持したまま、`neck_pitch2` で頭を前に出します。目標値を 400 tick 先へ徐々に動かし（1.5 秒）、`neck_pitch2` の読み取り値が開始時より 250 tick 進むまで押し続けます。頭の重さがかかると、サーボは目標値から最大 1 秒ほど遅れてついてくるため、この手順は時間ではなく読み取った位置で次へ進みます。
+2. 首の 3 軸を、その姿勢から目標へまっすぐ移動し（1.6 秒）、0.2 秒保持します。
+
+その後、脚は通常どおり滑らかに移動します。そのため、頭が下がった姿勢からの起動は約 3〜4 秒長くなります。次のいずれかに当てはまる場合は、`wake()` はそこで止まります。すべての目標値をその時点で読み取った姿勢へ書き直し、脚は上げずに `WakeAbortedError` を送出します。
+
+- **頭を前に出せなかった。** 押し始めてから 3 秒たっても、`neck_pitch2` の読み取り値が開始時より 250 tick 進んでいません。
+- **頭が天板から外れなかった。** 保持のあとも、`neck_pitch1` の読み取り値が目標より 200 tick を超えて下がっています。
+- どちらの場合も `latched` は空です。頭を手で外してから、もう一度 `wake()` を呼んでください。
+- **首のサーボがエラーをラッチした。** ドライバーが `read_hardware_errors()` に対応していれば、これらの手順の間、6 フレームごとに首を読み取ります（デフォルトの `fps=60` では 1 秒に約 10 回）。最初の読み取りでは立っていなかったビットが立つと止まり、新しいビットは `latched` に入ります。ラッチしたエラーを解除するには、ロボットの電源を入れ直してください。
 
 開始姿勢はモーターごとに読み取り、最初の一括読み取りで応答しなかったモーターには最大 3 回まで問い直します。それでも応答しないモーターがあれば、`wake()` はそのモーター名を示して `RuntimeError` を送出し、ドライバーへは何も書き込みません（ゲインも書きません）。推測した姿勢から滑らかに移動すると、それらの関節が急に動くためです。位置をまったく検知できないドライバーには、従来どおりニュートラルへの指令を 1 回だけ送ります。
 
@@ -157,7 +169,7 @@ t.join()                 # the worker thread's run() raised MotionCancelled
 すべてのモーターの Position_P_Gain を設定します（`None` は接続時に取得したモーターごとのデフォルトへ戻します）。計算のみの場合やゲイン制御非対応のドライバーでは何もしません。
 
 ### `robot.read_p_gain() -> dict[str, int] | None`
-サーボの現在の Position_P_Gain を、モーターごとに読み返します。ドライバーが接続されていなければ `None` です。
+サーボの現在の Position_P_Gain を、応答したモーターごとに読み返します。応答しないサーボは結果に含まれません。ドライバーが接続されていなければ `None` です。
 
 ### `robot.set_iir(enabled: bool, alpha: float | None = None) -> None`
 目標値の送信列に対する、指令側の IIR ローパスを有効 / 無効にします。 *alpha* は (0, 1] で、小さいほど強く平滑化します。計算のみの場合や非対応のドライバーでは何もしません。
@@ -287,7 +299,7 @@ SDK は、バックエンドが開くときに `servo_bus`、`camera`、`microph
 
 カメラを閉じる際、進行中の読み取り待ちがタイムアウトすると、その読み取りが戻り、キャプチャを閉じるまで予約を保持します。`MicStream` の join がタイムアウトすると、キャプチャスレッドがストリームを閉じるまで保持します。接続期限を超えて続くシリアルポートのオープン処理は、遅れて実行されるクリーンアップが取り残されたハンドルを閉じるまで予約を保持します。これらの経路はクリーンアップの遅延をログに記録し、デバイスを所有している間は別プロセスが引き続きブロックされます。
 
-LeRobot プラグインのスクリプトは LeRobot の `DynamixelMotorsBus` を直接開くため、SDK の予約に参加しません。
+LeRobot プラグインのスクリプトは LeRobot の `SerialMotorsBus` を直接開くため、SDK の予約に参加しません。
 
 ### `robot.connect() -> Palmimo`
 取り付けられているリソースを次の順で開き、`self` を返します。ディスプレイ（実際の起動と同様、起動時のウェイクアニメーションも再生）、スピーカー（TTS エンジン、デフォルトでは `PiperEngine` が利用可能かを検査）、カメラ（`cv2.VideoCapture` をオープン）、マイク（短いキャプチャ検査）、最後にサーボのトルクを有効にするドライバーです。何も取り付けられていない場合は `RuntimeError` を送出します。
@@ -801,7 +813,7 @@ from palmimo_sdk import SAFE_MAX_TICK, SAFE_MIN_TICK
 
 `ServoDriver.read_positions()` は現在のサーボ位置を読みますが、読み取り失敗を安全な代替値（バッチ全体の失敗なら `{}`、単一モーターの欠落なら `NEUTRAL`）に置き換えるため、呼び出し元は欠落と実際の `NEUTRAL` 読み取りを区別できません。 `ServoDriver.read_positions_span(motors=None)` は、同じ信号を代替値なしで読みます。返すのは `ServoPositions`（`palmimo_sdk.io.base.ServoPositions`）で、`positions` のマッピングには応答したモーターだけを含めます。併せて `silent`（問い合わせたが無応答）と `unreached`（走査がすでに停止したため、問い合わせていない）を持ちます。後述の `ServoTelemetry` と同じ構造です。読み取りの欠落を実際の関節位置と取り違えてはいけない呼び出し元（固定の制御レートで動くポリシーループなど）は、 `read_positions()` の代わりにこちらを使います。任意の機能で、デフォルトは `NotImplementedError` を送出します。
 
-`ServoDriver.read_telemetry(motors=None)` は、1 回の走査で `current`（符号付きの生の値）、 `voltage`（V）、`temperature`（°C）、`position`（生の tick）を持つ `ServoTelemetry` を返し、同じ `silent` / `unreached` の管理情報を持ちます。[電源レールの低電圧ガード](#電源レールの低電圧ガード)は `voltage` を読みます。 `ServoDriver.set_torque_enabled(enabled, motors=None)` は、指定したモーターのトルクを切り替えます（`None` なら全モーター）。どちらも任意の機能で、デフォルトは `NotImplementedError` を送出します。 `DynamixelDriver` でトルクを入れる操作（`connect()` も行います）は、ハードウェアエラーがラッチされたサーボがあると、そのサーボ名を示して `RuntimeError` を送出します。シャットダウンしたサーボにはトルクが入らないためです。
+`ServoDriver.read_telemetry(motors=None)` は、1 回の走査で `current`（符号付きの生の値）、 `voltage`（V）、`temperature`（°C）、`position`（生の tick）を持つ `ServoTelemetry` を返し、同じ `silent` / `unreached` の管理情報を持ちます。[電源レールの低電圧ガード](#電源レールの低電圧ガード)は `voltage` を読みます。 `ServoDriver.set_torque_enabled(enabled, motors=None)` は、指定したモーターのトルクを切り替えます（`None` なら全モーター）。どちらも任意の機能で、デフォルトは `NotImplementedError` を送出します。
 
 `ServoDriver.read_hardware_errors(motors=None)` は、1 回の走査で `HardwareErrorRead`（`palmimo_sdk.io.base.HardwareErrorRead`）を返します。`None` なら全モーターを選びます。読み取り専用の `errors` のマッピングには、応答したすべてのモーターについて、生の符号なしの Hardware Error Status（レジスター 70、1 バイト）を含めます。**ゼロも含みます。** 含まれないモーターは、正常なのではなく不明です。`silent` は問い合わせたが応答しなかったモーター、`unreached` は走査が到達しなかったモーター（送信に失敗した場合は要求したすべてのモーター）の一覧です。`latched` プロパティは、ゼロでないエントリーだけの dict を返します。`silent` または `unreached` が空でなければ、`latched` が空の dict でも、すべてのモーターが正常だとは言えません。モーターごとに `errors` で判断してください。
 
@@ -824,6 +836,8 @@ from palmimo_sdk import SAFE_MAX_TICK, SAFE_MIN_TICK
 - `connect_timeout` は接続処理全体の上限です（後述の `DynamixelConnectTimeoutError` を参照）。
 
 `connect()` は、トルクを有効にする前に、各モーターの現在位置を Goal_Position に書き込みます。4 回試しても位置を読み取れないモーターがあれば、`connect()` はそのモーター名を示す `ConnectionError` を送出し、トルクは OFF のままです。
+
+トルクを入れる操作（`connect()` も行います）は、ハードウェアエラーがラッチされたサーボがあると、そのサーボ名を示して `RuntimeError` を送出します。シャットダウンしたサーボにはトルクが入らないためです。
 
 ```python
 from palmimo_sdk import SUPPORTED_MOTOR_MODELS, palmimo_motor_ids
