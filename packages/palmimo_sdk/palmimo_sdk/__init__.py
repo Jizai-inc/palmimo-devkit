@@ -52,7 +52,7 @@ USB-to-servo bridge) without hard-coding platform-specific paths;
 """
 
 from . import kinematics, shutdown
-from ._flight_recorder import default_incident_dir
+from ._flight_recorder import CodeVersion, default_incident_dir
 from .audio import AudioProcessor, ClipDenoiser, Denoiser, EchoCanceller
 from .engine import Motion, MotionEngine
 from .hardware_error import HARDWARE_ERROR_BITS, describe_hardware_error
@@ -107,6 +107,7 @@ from .robot import (
     NeckYawNormalized,
     Palmimo,
     RoutineStep,
+    WakeAbortedError,
 )
 from .telemetry import WatchChange
 from .thermal import NeckThermalState
@@ -126,6 +127,7 @@ __all__ = [
     "SUPPORTED_MOTOR_MODELS",
     "AudioProcessor",
     "ClipDenoiser",
+    "CodeVersion",
     "Denoiser",
     "DynamixelConnectTimeoutError",
     "DynamixelDriver",
@@ -169,6 +171,7 @@ __all__ = [
     "Subscription",
     "TtsEngine",
     "TtsVoice",
+    "WakeAbortedError",
     "WatchChange",
     "default_incident_dir",
     "describe_hardware_error",

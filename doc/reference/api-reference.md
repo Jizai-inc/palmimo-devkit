@@ -10,7 +10,7 @@ robot = Palmimo()
 
 ## Constructor
 
-`Palmimo(gait_speed=0.012, step_length=30.0, step_height=30.0, on_step=None, *, fps=60, driver=None, display=None, speaker=None, camera=None, mic=None, auto_wake=True, thermal_clock=None, arm_overload_current=ARM_OVERLOAD_CURRENT, leg_overload_current=LEG_OVERLOAD_CURRENT, rail_undervoltage_v=RAIL_UNDERVOLTAGE_V, flight_recorder=True, incident_dir=None)`
+`Palmimo(gait_speed=0.012, step_length=30.0, step_height=30.0, on_step=None, *, fps=60, driver=None, display=None, speaker=None, camera=None, mic=None, auto_wake=True, thermal_clock=None, arm_overload_current=ARM_OVERLOAD_CURRENT, leg_overload_current=LEG_OVERLOAD_CURRENT, rail_undervoltage_v=RAIL_UNDERVOLTAGE_V, flight_recorder=True, incident_dir=None, code_version=None)`
 
 The first four arguments are positional-or-keyword; everything after the `*` is keyword-only.
 
@@ -27,7 +27,7 @@ The first four arguments are positional-or-keyword; everything after the `*` is 
 | `thermal_clock` | `None` | Clock injected into the neck thermal and overload guards in place of `time.monotonic`; for tests |
 | `arm_overload_current` / `leg_overload_current` | `ARM_OVERLOAD_CURRENT` / `LEG_OVERLOAD_CURRENT` | See [Overload Guard](#overload-guard) |
 | `rail_undervoltage_v` | `RAIL_UNDERVOLTAGE_V` | See [Rail Undervoltage Guard](#rail-undervoltage-guard) |
-| `flight_recorder` / `incident_dir` | `True` / `None` | See [Servo Flight Recorder](#servo-flight-recorder) |
+| `flight_recorder` / `incident_dir` / `code_version` | `True` / `None` / `None` | See [Servo Flight Recorder](#servo-flight-recorder) |
 
 ## Motion Commands
 
@@ -201,8 +201,8 @@ Raise `MotionCancelled` if `cancel()` ran since *checkpoint* (from
 Control neck. Returns `False` (without changing the neck target) while
 `robot.neck_lock_active` is `True` (see [Neck Thermal Guard](#neck-thermal-guard));
 `True` otherwise. Can be called during any leg motion. Positive pitch tips the chin
-DOWN (verified on hardware 2026-07); for yaw, which sign turns which way is not
-yet verified on hardware. Each axis accepts three forms, and pitch/yaw each have
+DOWN (verified on hardware 2026-07); positive yaw turns the head to the robot's
+own right, as seen from behind the robot (verified on hardware 2026-11). Each axis accepts three forms, and pitch/yaw each have
 their own dedicated value-object types (so passing a yaw value as `pitch=`
 raises `TypeError` instead of being silently accepted):
 
@@ -261,6 +261,34 @@ Wake from limp: glide to neutral while ramping leg Position_P_Gain from
 of snapping. The neck is held at full gain the whole time so the head can't drop.
 Falls back to a plain glide if the driver can't ramp gain.
 
+When `neck_pitch1` reads more than 200 ticks below its target, the head may be
+resting with its shade caught on the torso plate edge, and gliding every joint
+together would push it into the edge until the neck latches Overload. The neck
+then rises first and alone, while the legs hold where they lie at *start_gain*:
+
+1. `neck_pitch2` pushes the head forward, `neck_pitch1` held: its goal eases
+   400 ticks ahead (1.5 s), and the push holds until `neck_pitch2` reads 250
+   ticks past where it started. The servo trails its goal by up to a second
+   under the head's weight, so this step waits on the read position.
+2. The three neck joints glide in a straight line from there to their targets
+   (1.6 s), then hold for 0.2 s.
+
+The legs then glide as usual, so waking from a drooped pose takes about 3-4 s
+longer. `wake()` stops instead, rewriting every goal to the pose read at that
+moment and raising `WakeAbortedError` with the legs not risen, when any of:
+
+- **The head could not get forward.** `neck_pitch2` has not read 250 ticks
+  past its start 3 s after the push began.
+- **The head did not clear the plate.** After the hold, `neck_pitch1` still
+  reads more than 200 ticks below its target.
+- In both cases `latched` is empty; free the head by hand and call `wake()`
+  again.
+- **A neck servo latched an error.** When the driver supports
+  `read_hardware_errors()`, the neck is read every 6 frames during these steps
+  (about ten times a second at the default `fps=60`). A bit that was not set at
+  the first read stops the wake, with the new bits in `latched`. Power-cycle the
+  robot to clear a latched error.
+
 Reads the starting pose per motor, re-asking each motor the
 first sweep missed up to three times. If some still do not answer, `wake()` raises `RuntimeError`
 naming them and writes nothing to the driver, not even a gain: gliding from a
@@ -315,8 +343,8 @@ Set Position_P_Gain on all motors (`None` restores per-motor defaults captured a
 connect). No-op compute-only or on drivers without gain control.
 
 ### `robot.read_p_gain() -> dict[str, int] | None`
-Read live Position_P_Gain back from the servos, one entry per motor. `None` if no
-driver is attached.
+Read live Position_P_Gain back from the servos, one entry per motor that answered;
+a servo that does not answer is left out. `None` if no driver is attached.
 
 ### `robot.set_iir(enabled: bool, alpha: float | None = None) -> None`
 Enable/disable the command-side IIR low-pass on the goal stream. *alpha* in (0, 1]:
@@ -574,7 +602,7 @@ that outlive their connect deadline retain reservations until late cleanup
 closes the orphaned handle. These paths log the delayed cleanup; another
 process remains blocked while the device is still owned.
 
-LeRobot plugin scripts open LeRobot's `DynamixelMotorsBus` directly and therefore do not participate in SDK reservations.
+LeRobot plugin scripts open LeRobot's `SerialMotorsBus` directly and therefore do not participate in SDK reservations.
 
 ### `robot.connect() -> Palmimo`
 Open whichever resources are attached and return `self`, in this order: the
@@ -1212,19 +1240,34 @@ Recording-related constructor parameters (other parameters omitted):
 
 ```text
 Palmimo(*, flight_recorder: bool = True,
-        incident_dir: str | os.PathLike[str] | None = None, ...)
+        incident_dir: str | os.PathLike[str] | None = None,
+        code_version: CodeVersion | None = None, ...)
 ```
 
 | Parameter | Contract |
 |-----------|----------|
 | `flight_recorder` | `True` enables capture with an attached driver. `False` disables recorder telemetry capture and hardware-error polling, ignores `incident_dir`, and leaves the safety guards enabled according to their own settings. No driver means no recorder activity. |
 | `incident_dir` | Explicit destination converted to `Path` at construction; relative paths retain their normal working-directory meaning. `None` resolves the default at the first driver connection and retains it across reconnects. Construction and connection without an open incident do not create the directory. |
+| `code_version` | The code this process started from, copied into every [incident header](#files-and-header). `None` records the git fields as `null`. |
 
 `default_incident_dir() -> pathlib.Path` is exported from `palmimo_sdk`. Each call
 resolves the current environment without creating a directory: an absolute,
 nonempty `XDG_STATE_HOME` gives `$XDG_STATE_HOME/palmimo/incidents`; otherwise the
 result is `Path.home() / ".local/state/palmimo/incidents"`. An empty or relative
 `XDG_STATE_HOME` uses the fallback.
+
+`CodeVersion` is a frozen dataclass exported from `palmimo_sdk`. The SDK never
+runs `git`; the caller resolves the version once at startup and passes it in.
+Every field defaults to unknown. A value of another type raises `TypeError` at
+construction, so a bad version fails before the robot moves rather than when
+an incident is written:
+
+| Field | Type | Meaning |
+|-------|------|---------|
+| `commit` | `str \| None` | Short hash of the checkout's `HEAD` |
+| `branch` | `str \| None` | Checked-out branch; `None` when detached |
+| `dirty` | `bool \| None` | Whether a tracked file differs from `HEAD` |
+| `packages` | `Mapping[str, str \| None]` | Installed version of each distribution the caller names |
 
 Read-only properties:
 
@@ -1297,6 +1340,8 @@ Collisions add `-1`, `-2`, and so on before `.jsonl`. A temporary file appends
 | `post_s` | Planned deadline relative to the first trigger, in seconds: normally `2.0`; newly latched axes can extend it up to `4.0` |
 | `post_s_captured` | Maximum sample `t`, clamped to at least zero, across both tiers; seconds, not a guarantee of continuous coverage |
 | `truncated` | Whether `post_s_captured < post_s`; early flushes or insufficient coverage may set it. Automatic flushing waits for a fast sample at or beyond the planned tail, with a 0.25-second grace limit when fast sweeps stop |
+| `commit` / `branch` / `dirty` | The `code_version` fields of the same names; `null` when no `code_version` was passed or the field is unknown |
+| `packages` | Distribution name to installed version (`null` if not installed): the `code_version` packages, with `"palmimo-sdk"` always set by the recorder from its own installed metadata |
 
 Hardware-error bits use the same definitions as
 [`HardwareErrorRead` and `describe_hardware_error()`](#servodriver).
@@ -1554,9 +1599,7 @@ tick) in one sweep, with the same `silent` / `unreached` bookkeeping. The
 [Rail Undervoltage Guard](#rail-undervoltage-guard) reads `voltage`.
 `ServoDriver.set_torque_enabled(enabled, motors=None)` switches torque on the
 named motors (every motor when `None`). Both are optional capabilities; the
-defaults raise `NotImplementedError`. On `DynamixelDriver`, switching torque on
-(which `connect()` also does) raises `RuntimeError` naming any servo that has a
-hardware error latched, because torque does not take on a servo that has shut down.
+defaults raise `NotImplementedError`.
 `ServoDriver.arm(motors)` puts the named motors back to work as `connect()` leaves
 them: goal at the present position, default profile, torque on (the gain is the
 caller's to write). It is an optional capability too, and what
@@ -1602,6 +1645,8 @@ The bundled hardware backend (Dynamixel serial bus; needs the `palmimo-sdk[hardw
 - `connect_timeout` bounds the whole connect sequence (see `DynamixelConnectTimeoutError` below).
 
 `connect()` seeds each motor's Goal_Position from its present position before enabling torque. If any motor's position cannot be read after four attempts, `connect()` raises `ConnectionError` naming the motors and torque stays off.
+
+Switching torque on (which `connect()` also does) raises `RuntimeError` naming any servo that has a hardware error latched, because torque does not take on a servo that has shut down.
 
 ```python
 from palmimo_sdk import SUPPORTED_MOTOR_MODELS, palmimo_motor_ids
@@ -1669,6 +1714,60 @@ try:
 except DynamixelConnectTimeoutError as e:
     print(e)  # "Timed out connecting to the Dynamixel servo bus on ... "
 ```
+
+## palmimo_sdk.agent.Tool
+
+A custom tool subclasses `Tool`, sets the `name` and `description`
+ClassVars, declares its LLM-visible arguments as pydantic fields, and
+implements `execute(robot) -> ToolResult`. Register it on a toolset with
+`AgentToolSet.register(MyTool)`; MCP clients see it too, because the MCP
+server calls tools through `AgentToolSet.call()`.
+
+Two ClassVars describe how the tool behaves. Both default to `False`.
+
+| ClassVar | Set it to `True` when | Effect |
+|----------|----------------------|--------|
+| `long_running` | `execute()` runs a timed motion (`robot.run(seconds=...)`) that a caller may cancel mid-way | Marks the tool as safe to race against `AgentToolSet.cancel_running()` |
+| `drives_servos` | `execute()` commands the legs or neck | `AgentToolSet.call()` appends `(no servo bus connected; nothing moved)` to the result when the robot has no servo bus |
+
+A tool that moves the robot sets `drives_servos = True` and leaves the
+missing-bus case to `AgentToolSet.call()`; `execute()` does not check
+`robot.is_connected` itself. Leave it `False` for a tool that only uses a
+peripheral (display, speaker, camera): that tool reports a missing
+peripheral in its own result text.
+
+```python
+from typing import ClassVar
+
+from pydantic import Field
+
+from palmimo_sdk.agent import AgentToolSet, PalmimoLike, Tool, ToolResult
+
+
+class GlanceLeftTool(Tool):
+    name: ClassVar[str] = "glance_left"
+    description: ClassVar[str] = "Turn the head left for a moment, then back to center."
+    long_running: ClassVar[bool] = True
+    drives_servos: ClassVar[bool] = True
+
+    seconds: float = Field(default=1.0, gt=0, le=5, description="How long to hold the glance.")
+
+    def execute(self, robot: PalmimoLike) -> ToolResult:
+        robot.look(yaw=0.6)
+        try:
+            robot.run(seconds=self.seconds)
+        finally:
+            robot.look_center()
+            robot.run(seconds=0.5)
+        return ToolResult(text=f"glanced left for {self.seconds}s")
+
+
+tools = AgentToolSet(robot)
+tools.register(GlanceLeftTool)
+```
+
+Called without a servo bus, `glance_left` returns
+`glanced left for 1.0s (no servo bus connected; nothing moved)`.
 
 ## palmimo_sdk.agent typing
 

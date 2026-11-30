@@ -17,7 +17,7 @@ import sys
 import threading
 import time
 from fractions import Fraction
-from typing import Any, Protocol
+from typing import Any, NamedTuple, Protocol
 
 import numpy as np
 from scipy.signal import resample_poly
@@ -40,6 +40,21 @@ API_RATE = 24000
 #: (it still exits once the stream closes), but one that outlives the
 #: service unnecessarily. This is NOT a stop-flag poll -- see services/base.py.
 _MIC_READ_TIMEOUT_S = 0.2
+
+#: How recent the last completed write must be for :meth:`Playback.interrupt`
+#: to report ``recently_wrote``. One ``aplay`` process lives for the whole
+#: session, so its existence alone does not mean audio is playing.
+_RECENT_WRITE_WINDOW_S = 1.0
+
+
+class PlaybackInterruptResult(NamedTuple):
+    """What :meth:`Playback.interrupt` knows about the audio it just cut off."""
+
+    had_queued: bool
+    """At least one chunk was still queued, not yet handed to ``aplay``."""
+
+    recently_wrote: bool
+    """A chunk reached ``aplay`` within :data:`_RECENT_WRITE_WINDOW_S`."""
 
 
 class MicStreamLike(Protocol):
@@ -160,11 +175,18 @@ class Playback:
     #: clears.
     _WARN_INTERVAL_S = 30.0
 
+    #: How long the writer holds a warning back to see whether a stop explains
+    #: the failure. A stop signal reaches ``aplay`` and this process together,
+    #: so the pipe can break before :meth:`interrupt` has run.
+    _STOP_GRACE_S = 1.0
+
     def __init__(self, pitch: PitchShifter | None = None, device: str | None = None) -> None:
         self._pitch = pitch
         self._device = device
         self._process: subprocess.Popen[bytes] | None = None
         self._process_lock = threading.Lock()
+        #: Notified, under ``_process_lock``, when `interrupt` or `close` runs.
+        self._reclaimed = threading.Condition(self._process_lock)
         #: Guarded by ``_process_lock`` alongside ``_process``: once set,
         #: `_ensure_process` must never spawn a new ``aplay`` again, even if
         #: the writer thread is still draining a straggler chunk.
@@ -189,6 +211,9 @@ class Playback:
         self._write_failures = 0
         #: When the writer last warned, on the monotonic clock; writer thread only.
         self._last_warning: float | None = None
+        #: Monotonic time of the last completed write. Set by the writer
+        #: thread, read and cleared by `interrupt`; a single float, so no lock.
+        self._last_write: float | None = None
 
     def _ensure_writer(self) -> None:
         if self._writer is None or not self._writer.is_alive():
@@ -218,17 +243,32 @@ class Playback:
                 )
             return self._process
 
-    def _record_write_failure(self) -> None:
+    def _reclaimed_within_grace(self, generation: int) -> bool:
+        """Wait up to ``_STOP_GRACE_S`` for an `interrupt` or `close` newer than *generation*."""
+        with self._reclaimed:
+            return self._reclaimed.wait_for(
+                lambda: self._closed or generation != self._generation, timeout=self._STOP_GRACE_S
+            )
+
+    def _record_write_failure(self, generation: int | None = None) -> None:
         """Count a playback failure and warn the operator, at most once per ``_WARN_INTERVAL_S``.
 
         Only called for failures not explained by an in-flight
         :meth:`interrupt` -- barge-in killing the process mid-write is
         expected and must not look like a dead audio device (see
-        :meth:`_drain`'s ``stale`` check).
+        :meth:`_drain`'s ``stale`` check). *generation* is the one the failed
+        write belonged to: a failure about to warn is dropped instead if an
+        `interrupt` or `close` follows it within ``_STOP_GRACE_S``, because
+        that is a stop the pipe broke ahead of, not a dead device. Only a
+        failure about to warn waits, so a lasting failure does not slow the
+        writer down on every chunk.
         """
-        self._write_failures += 1
         now = time.monotonic()
-        if self._last_warning is not None and now - self._last_warning < self._WARN_INTERVAL_S:
+        warns = self._last_warning is None or now - self._last_warning >= self._WARN_INTERVAL_S
+        if warns and generation is not None and self._reclaimed_within_grace(generation):
+            return
+        self._write_failures += 1
+        if not warns:
             return
         self._last_warning = now
         print(
@@ -278,9 +318,14 @@ class Playback:
                 with self._process_lock:
                     stale = process is not self._process or generation != self._generation
                 if not stale:
-                    self._record_write_failure()
+                    self._record_write_failure(generation)
                 # else: interrupt() already reclaimed this chunk's process --
                 # an expected teardown, not a playback failure worth a warning.
+            else:
+                with self._process_lock:
+                    # A write interrupt() already cut must not count as recent audio.
+                    if generation == self._generation:
+                        self._last_write = time.monotonic()
 
     def write(self, pcm: bytes) -> None:
         """Enqueue *pcm* for the writer thread. Never blocks -- safe to call from the event loop.
@@ -308,7 +353,7 @@ class Playback:
                     (thread, proc) for thread, proc in self._pending_kills if thread is not threading.current_thread()
                 ]
 
-    def interrupt(self) -> None:
+    def interrupt(self) -> PlaybackInterruptResult:
         """Drop whatever is queued and kill playback instantly, without blocking the caller.
 
         Called synchronously from the event loop (:class:`~..services.router.BargeIn`),
@@ -323,19 +368,28 @@ class Playback:
         tracked in ``_pending_kills`` so :meth:`close`, if it runs right
         after, can still supervise it instead of treating ``_process is
         None`` as "nothing left to reap."
+
+        Returns what was cut off, for the ``barge_in`` log line. The last-write
+        time is consumed here, so a second interrupt right after this one does
+        not report the same audio again.
         """
+        had_queued = False
         with contextlib.suppress(queue.Empty):
             while True:
                 self._queue.get_nowait()
+                had_queued = True
         with self._process_lock:
             process, self._process = self._process, None
             self._generation += 1
-        if process is None:
-            return
-        thread = threading.Thread(target=self._kill_and_reap_tracked, args=(process,), daemon=True)
-        with self._process_lock:
-            self._pending_kills.append((thread, process))
-        thread.start()
+            self._reclaimed.notify_all()
+        last_write, self._last_write = self._last_write, None
+        recently_wrote = last_write is not None and time.monotonic() - last_write < _RECENT_WRITE_WINDOW_S
+        if process is not None:
+            thread = threading.Thread(target=self._kill_and_reap_tracked, args=(process,), daemon=True)
+            with self._process_lock:
+                self._pending_kills.append((thread, process))
+            thread.start()
+        return PlaybackInterruptResult(had_queued=had_queued, recently_wrote=recently_wrote)
 
     def close(self) -> None:
         """Stop the writer thread and reap the current process. Allowed to block: this runs once, at session end.
@@ -376,6 +430,7 @@ class Playback:
         """
         with self._process_lock:
             self._closed = True
+            self._reclaimed.notify_all()
         if self._writer is not None:
             with contextlib.suppress(queue.Empty):
                 while True:
@@ -408,4 +463,12 @@ class Playback:
                 process.wait(timeout=5)
 
 
-__all__ = ["API_RATE", "CAPTURE_RATE", "MicStreamLike", "MicrophoneFeed", "PitchShifter", "Playback"]
+__all__ = [
+    "API_RATE",
+    "CAPTURE_RATE",
+    "MicStreamLike",
+    "MicrophoneFeed",
+    "PitchShifter",
+    "Playback",
+    "PlaybackInterruptResult",
+]
