@@ -44,9 +44,9 @@ SOFTWARE_ROOT = Path(__file__).resolve().parents[2]
 # one reason this module exists to enforce: it depends on `lerobot`, and the
 # whole point of the checks here is that nothing resolving into this tree's
 # uv.lock may. Making it a workspace member would pull `lerobot` -- and through
-# it draccus -> pyyaml-include (GPLv3+) -- into the root uv.lock, which is the
-# set the shipped Pi image installs. It is instead its own uv workspace with its
-# own uv.lock, its own lint/type/test settings, and its own CI job
+# it draccus -> pyyaml-include (GPLv3+) -- into the root uv.lock. It is instead
+# its own uv workspace with its own uv.lock, its own lint/type/test settings,
+# and its own CI job
 # (`integration-lerobot`), so "exempt from these checks" is not "unchecked".
 #
 # It ships in the published repository as its own workspace, outside the

@@ -85,9 +85,9 @@ requires-dist = ["inflect", "nltk", "numpy"]
 # `integrations/lerobot` is a workspace of its own and must stay one. No member
 # glob reaches it today; the exclude is here so that widening a glob later
 # cannot quietly swallow it. Making it a member would resolve `lerobot`, and with it
-# draccus -> pyyaml-include (GPLv3+), into this tree's uv.lock, which is the
-# closure the shipped image installs. tests/contracts/test_self_containment.py
-# records the same boundary from the other side.
+# draccus -> pyyaml-include (GPLv3+), into this tree's uv.lock, which must stay free
+# of lerobot. tests/contracts/test_self_containment.py records the same boundary
+# from the other side.
 members = ["packages/*"]
 exclude = ["integrations/lerobot"]
 
