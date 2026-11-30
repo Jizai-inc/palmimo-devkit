@@ -8,7 +8,9 @@ writes back the gain the robot last gave it, then arms it as connect does: the
 goal is set to where the joint is, so torque-on holds it there instead of
 jumping to a stale goal, then the profile, then torque.
 
-Every write is idempotent, so a servo that never rebooted is left as it was.
+A servo that never rebooted keeps its torque and gain, but its goal is pulled
+to where it is and its profile goes back to the one connect wrote, until the
+next frame and gesture sync write their own.
 An attempt that fails on the bus is tried again a few times, since a servo
 that just rebooted may miss a reply.
 A servo with a hardware error latched is not re-armed: it turned its own torque

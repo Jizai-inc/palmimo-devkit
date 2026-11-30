@@ -1097,8 +1097,11 @@ when an axis answers again after going silent, the next `step()` (never a
 `wake()` / `sleep()` / `return_to_neutral()` glide) re-arms it: if no hardware
 error is latched on it, it gets back the gain the robot last gave it, its goal
 is set to where it is, its profile is restored, and its torque is turned on, as
-`connect()` does. Gesture tuning is then reapplied. Every write is idempotent,
-so a servo that never rebooted is left as it was. An axis is not re-armed when a
+`connect()` does. Gesture tuning is then reapplied. A servo that only missed a
+sweep and never rebooted keeps its torque and gain, but its goal is pulled to
+where it is and its profile goes back to the driver's connect-time value until
+the next frame and gesture sync write their own; a profile set later through
+the driver is not restored. An axis is not re-armed when a
 hardware error is latched on it (the servo shut itself down; reboot or
 power-cycle it), when the overload guard cut its torque, or when a failed
 `limp()` exit left it limp. An attempt that fails on the bus (a write raises,
