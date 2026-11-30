@@ -1151,15 +1151,18 @@ def _run_marker_server(tmp_path: Any, stop: Any, mode: str = "serve") -> Any:
 
 
 def test_server_process_cuts_servo_torque_on_stdin_eof(tmp_path: Any) -> None:
-    """Closing stdin (what an MCP client does first) must run the torque-off."""
+    """Closing stdin (what an MCP client does first) must run the torque-off and exit 0."""
+    exit_codes: list[int] = []
 
     def close_stdin(process: Any) -> None:
         assert process.stdin is not None
         process.stdin.close()
+        exit_codes.append(process.wait(timeout=60))
 
     marker = _run_marker_server(tmp_path, close_stdin)
 
     assert marker.exists(), "a clean stdin-EOF shutdown never reached the driver disconnect"
+    assert exit_codes == [0], "a shutdown no signal started must not end the process by a signal"
 
 
 def test_server_process_cuts_servo_torque_on_sigterm_at_the_default_disposition(tmp_path: Any) -> None:
