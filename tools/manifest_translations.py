@@ -64,6 +64,8 @@ def load_translations(
         for key, value in messages.items():
             if key.startswith("tags."):
                 key = f"tags.{tag_key(normalize_tag(key[5:]))}"
+                if key in result[locale]:
+                    raise ValueError(f"duplicate tag translation after normalization: {locale}.{key}")
             if key not in keys or not isinstance(value, str) or not 1 <= len(value.strip()) <= 200:
                 raise ValueError(f"invalid translation key or text: {locale}.{key}")
             result[locale][key] = value

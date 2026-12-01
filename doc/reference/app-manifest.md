@@ -66,7 +66,8 @@ hosts ignore the companion, retaining the original descriptions.
 ```
 
 Message keys are `description`, `env.<NAME>`, `params.<name>`, or `tags.<tag>` and must
-refer to fields declared by that manifest. The `<tag>` suffix follows the
+refer to fields declared by that manifest. Two `tags.*` keys that normalize to
+the same `tag_key` in one locale are rejected. The `<tag>` suffix follows the
 [tag normalization rules](#tags) and is matched by `tag_key`; returned keys
 use `tags.<tag_key>`. Undeclared tags are rejected by the reference validator.
 Thumbnails are not translated. Each value is a nonblank string
@@ -128,13 +129,15 @@ code points long. A leading `/`, empty segments, `.` or `..` segments, `\`,
 `:`, Unicode categories Cc, Cf, Zl, Zp, and leading or trailing whitespace
 are forbidden. The spelling is preserved.
 
-An emoji is 1–16 code points with no ASCII characters or characters in Unicode
-categories Cc, Zs, Zl, or Zp. Cf characters are forbidden except U+200D (ZWJ);
-U+FE0E and U+FE0F variation selectors (Mn) are allowed, but the first code point
-may not be a combining mark (Mn, Mc, Me) or U+200D. This rule supports ZWJ
-sequences, but excludes keycaps containing ASCII, such as `1️⃣` and `#️⃣`,
-and subdivision flags containing Cf tag characters. Unsupported image
-extensions such as `.svg` or `.gif` fail emoji validation.
+An emoji is 1–16 code points with no ASCII characters. The first code point is
+a symbol (Unicode category So); the rest are symbols, skin-tone modifiers (Sk),
+variation selectors and other combining marks (Mn, Me), or U+200D (ZWJ). This
+accepts ZWJ sequences, skin tones, flags and `🕹️`, but rejects letters such as
+`日本語` or `é`, private-use characters, keycaps containing ASCII such as `1️⃣`,
+and subdivision flags containing Cf tag characters. A host whose Unicode data
+predates a newly added emoji rejects it, and the listing falls back to a default
+icon. Unsupported image extensions such as `.svg` or `.gif` fail emoji
+validation.
 
 The site checks image files on import: PNG, JPEG, or WebP by byte signature,
 at most 256 KiB; a 512×512 square is recommended. Symlinks, Git LFS pointers,

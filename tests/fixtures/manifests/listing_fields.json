@@ -451,6 +451,80 @@
       }
     },
     {
+      "name": "thumbnail: skin tone modifier",
+      "input": {
+        "thumbnail": "👍🏽"
+      },
+      "expected": {
+        "ok": true,
+        "thumbnail": {
+          "emoji": "👍🏽"
+        }
+      }
+    },
+    {
+      "name": "thumbnail: regional indicator flag",
+      "input": {
+        "thumbnail": "🇯🇵"
+      },
+      "expected": {
+        "ok": true,
+        "thumbnail": {
+          "emoji": "🇯🇵"
+        }
+      }
+    },
+    {
+      "name": "thumbnail: kanji is not an emoji",
+      "input": {
+        "thumbnail": "日本語"
+      },
+      "expected": {
+        "ok": false,
+        "path": "thumbnail"
+      }
+    },
+    {
+      "name": "thumbnail: accented letter is not an emoji",
+      "input": {
+        "thumbnail": "é"
+      },
+      "expected": {
+        "ok": false,
+        "path": "thumbnail"
+      }
+    },
+    {
+      "name": "thumbnail: fullwidth letters are not an emoji",
+      "input": {
+        "thumbnail": "ＡＢ"
+      },
+      "expected": {
+        "ok": false,
+        "path": "thumbnail"
+      }
+    },
+    {
+      "name": "thumbnail: private use character",
+      "input": {
+        "thumbnail": ""
+      },
+      "expected": {
+        "ok": false,
+        "path": "thumbnail"
+      }
+    },
+    {
+      "name": "thumbnail: emoji followed by a letter",
+      "input": {
+        "thumbnail": "💃é"
+      },
+      "expected": {
+        "ok": false,
+        "path": "thumbnail"
+      }
+    },
+    {
       "name": "thumbnail: 17 code points rejected",
       "input": {
         "thumbnail": "😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀"

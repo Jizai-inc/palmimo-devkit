@@ -68,3 +68,13 @@ def test_tag_translations_match_normalized_declared_tags(tmp_path: Path, key: st
     else:
         with pytest.raises(ValueError):
             load_manifest(path)
+
+
+def test_tag_translations_reject_keys_that_normalize_to_the_same_tag(tmp_path: Path) -> None:
+    path = tmp_path / "palmimo.toml"
+    path.write_text('schema = 1\nname = "listing"\ndescription = "Listing"\ncommand = ["run"]\ntags = ["Dance"]\n')
+    path.with_name("palmimo.toml.i18n.json").write_text(
+        json.dumps({"schema": 1, "translations": {"ja": {"tags.Dance": "ダンス", "tags.dance": "踊り"}}})
+    )
+    with pytest.raises(ValueError):
+        load_manifest(path)

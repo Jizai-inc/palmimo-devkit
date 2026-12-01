@@ -38,6 +38,7 @@ TOP_LEVEL_KEYS = frozenset(
     {"schema", "name", "description", "command", "url", "devices", "env", "params", "thumbnail", "tags"}
 )
 ENV_TABLE_KEYS = frozenset({"required", "description", "help_url"})
+_EMOJI_CATEGORIES = frozenset({"So", "Sk", "Mn", "Me"})
 # Extra keys each param type accepts beyond {type, default, description} (both
 # always allowed: default is optional-required by every type, description is
 # free-form documentation the example manifests use throughout).
@@ -282,14 +283,8 @@ def _check_thumbnail(raw: dict, errors: list[str]) -> Thumbnail | None:
                 return Thumbnail(path=value)
         elif (
             1 <= len(value) <= 16
-            and unicodedata.category(value[0]) not in {"Mn", "Mc", "Me"}
-            and value[0] != "\u200d"
-            and all(
-                ord(c) > 127
-                and unicodedata.category(c) not in {"Cc", "Zs", "Zl", "Zp"}
-                and (unicodedata.category(c) != "Cf" or c == "\u200d")
-                for c in value
-            )
+            and unicodedata.category(value[0]) == "So"
+            and all(ord(c) > 127 and (unicodedata.category(c) in _EMOJI_CATEGORIES or c == "\u200d") for c in value)
         ):
             return Thumbnail(emoji=value)
     errors.append("'thumbnail' must be an emoji or a relative image path (.png / .jpg / .jpeg / .webp)")
