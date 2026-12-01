@@ -283,8 +283,12 @@ def _check_thumbnail(raw: dict, errors: list[str]) -> Thumbnail | None:
                 return Thumbnail(path=value)
         elif (
             1 <= len(value) <= 16
-            and unicodedata.category(value[0]) == "So"
-            and all(ord(c) > 127 and (unicodedata.category(c) in _EMOJI_CATEGORIES or c == "\u200d") for c in value)
+            and (
+                unicodedata.category(value[0]) == "So"
+                or (unicodedata.category(value[0]) in {"Sm", "Pd", "Po"} and value[1:2] == "\ufe0f")
+            )
+            and all(ord(c) > 127 for c in value)
+            and all(unicodedata.category(c) in _EMOJI_CATEGORIES or c == "\u200d" for c in value[1:])
         ):
             return Thumbnail(emoji=value)
     errors.append("'thumbnail' must be an emoji or a relative image path (.png / .jpg / .jpeg / .webp)")

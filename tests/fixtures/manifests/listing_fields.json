@@ -525,6 +525,62 @@
       }
     },
     {
+      "name": "thumbnail: math-symbol emoji with presentation selector",
+      "input": {
+        "thumbnail": "↔️"
+      },
+      "expected": {
+        "ok": true,
+        "thumbnail": {
+          "emoji": "↔️"
+        }
+      }
+    },
+    {
+      "name": "thumbnail: punctuation emoji with presentation selector",
+      "input": {
+        "thumbnail": "〰️"
+      },
+      "expected": {
+        "ok": true,
+        "thumbnail": {
+          "emoji": "〰️"
+        }
+      }
+    },
+    {
+      "name": "thumbnail: double exclamation emoji",
+      "input": {
+        "thumbnail": "‼️"
+      },
+      "expected": {
+        "ok": true,
+        "thumbnail": {
+          "emoji": "‼️"
+        }
+      }
+    },
+    {
+      "name": "thumbnail: math symbol without presentation selector",
+      "input": {
+        "thumbnail": "↔"
+      },
+      "expected": {
+        "ok": false,
+        "path": "thumbnail"
+      }
+    },
+    {
+      "name": "thumbnail: letter with presentation selector",
+      "input": {
+        "thumbnail": "é️"
+      },
+      "expected": {
+        "ok": false,
+        "path": "thumbnail"
+      }
+    },
+    {
       "name": "thumbnail: 17 code points rejected",
       "input": {
         "thumbnail": "😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀"
