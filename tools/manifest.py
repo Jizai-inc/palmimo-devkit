@@ -39,6 +39,9 @@ TOP_LEVEL_KEYS = frozenset(
 )
 ENV_TABLE_KEYS = frozenset({"required", "description", "help_url"})
 _EMOJI_CATEGORIES = frozenset({"So", "Sk", "Mn", "Me"})
+_PRESENTABLE_CATEGORIES = frozenset(
+    {"Lu", "Ll", "Lt", "Lm", "Lo", "Nd", "Nl", "No", "Pc", "Pd", "Ps", "Pe", "Pi", "Pf", "Po", "Sm", "Sc"}
+)
 # Extra keys each param type accepts beyond {type, default, description} (both
 # always allowed: default is optional-required by every type, description is
 # free-form documentation the example manifests use throughout).
@@ -299,8 +302,8 @@ def _is_emoji_code_point(value: str, index: int) -> bool:
         return False
     if category in _EMOJI_CATEGORIES or char == "\u200d":
         return True
-    # Arrows and punctuation such as ↔ and ‼ are text unless U+FE0F asks for emoji presentation.
-    return category in {"Sm", "Pd", "Po"} and value[index + 1 : index + 2] == "\ufe0f"
+    # Any other visible character counts only when U+FE0F asks for emoji presentation (ℹ️, ↔️, ‼️).
+    return category in _PRESENTABLE_CATEGORIES and value[index + 1 : index + 2] == "\ufe0f"
 
 
 def _check_top_level_keys(raw: dict, errors: list[str]) -> None:

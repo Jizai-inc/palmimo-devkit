@@ -131,12 +131,14 @@ are forbidden. The spelling is preserved.
 
 An emoji is 1–16 code points with no ASCII characters. Every code point is a
 symbol (Unicode category So), a skin-tone modifier (Sk), a variation selector or
-other combining mark (Mn, Me), U+200D (ZWJ), or a math symbol or punctuation
-(Sm, Pd, Po) immediately followed by U+FE0F, as in `↔️` or `‼️`. The first code
-point may not be a modifier, a combining mark or U+200D. This accepts ZWJ
-sequences such as `🙂‍↔️`, skin tones, flags and `🕹️`, but rejects letters such as
-`日本語` or `é`, private-use characters, keycaps containing ASCII such as `1️⃣`,
-and subdivision flags containing Cf tag characters. A host whose Unicode data
+other combining mark (Mn, Me), U+200D (ZWJ), or any other letter, number,
+punctuation or symbol immediately followed by U+FE0F, which asks for emoji
+presentation, as in `ℹ️`, `↔️` or `‼️`. The first code point may not be a
+modifier, a combining mark or U+200D. This accepts ZWJ sequences such as `🙂‍↔️`,
+skin tones, flags and `🕹️`, and rejects `日本語` or `é` without U+FE0F,
+private-use characters, keycaps containing ASCII such as `1️⃣`, and subdivision
+flags containing Cf tag characters. A character written with U+FE0F, such as
+`é️`, is accepted. A host whose Unicode data
 predates a newly added emoji rejects it, and the listing falls back to a default
 icon. Unsupported image extensions such as `.svg` or `.gif` fail emoji
 validation.

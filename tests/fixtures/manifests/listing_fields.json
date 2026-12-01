@@ -571,13 +571,15 @@
       }
     },
     {
-      "name": "thumbnail: letter with presentation selector",
+      "name": "thumbnail: any letter with a presentation selector is emoji presentation",
       "input": {
         "thumbnail": "é️"
       },
       "expected": {
-        "ok": false,
-        "path": "thumbnail"
+        "ok": true,
+        "thumbnail": {
+          "emoji": "é️"
+        }
       }
     },
     {
@@ -596,6 +598,40 @@
       "name": "thumbnail: math symbol inside without presentation selector",
       "input": {
         "thumbnail": "💃↔"
+      },
+      "expected": {
+        "ok": false,
+        "path": "thumbnail"
+      }
+    },
+    {
+      "name": "thumbnail: information source with presentation selector",
+      "input": {
+        "thumbnail": "ℹ️"
+      },
+      "expected": {
+        "ok": true,
+        "thumbnail": {
+          "emoji": "ℹ️"
+        }
+      }
+    },
+    {
+      "name": "thumbnail: information source inside a sequence",
+      "input": {
+        "thumbnail": "💃ℹ️"
+      },
+      "expected": {
+        "ok": true,
+        "thumbnail": {
+          "emoji": "💃ℹ️"
+        }
+      }
+    },
+    {
+      "name": "thumbnail: private use with presentation selector",
+      "input": {
+        "thumbnail": "️"
       },
       "expected": {
         "ok": false,
