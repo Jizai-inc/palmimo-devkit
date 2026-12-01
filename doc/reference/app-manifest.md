@@ -129,11 +129,12 @@ code points long. A leading `/`, empty segments, `.` or `..` segments, `\`,
 `:`, Unicode categories Cc, Cf, Zl, Zp, and leading or trailing whitespace
 are forbidden. The spelling is preserved.
 
-An emoji is 1–16 code points with no ASCII characters. The first code point is
-a symbol (Unicode category So), or a math symbol or punctuation (Sm, Pd, Po)
-followed by U+FE0F, as in `↔️` or `‼️`; the rest are symbols, skin-tone modifiers (Sk),
-variation selectors and other combining marks (Mn, Me), or U+200D (ZWJ). This
-accepts ZWJ sequences, skin tones, flags and `🕹️`, but rejects letters such as
+An emoji is 1–16 code points with no ASCII characters. Every code point is a
+symbol (Unicode category So), a skin-tone modifier (Sk), a variation selector or
+other combining mark (Mn, Me), U+200D (ZWJ), or a math symbol or punctuation
+(Sm, Pd, Po) immediately followed by U+FE0F, as in `↔️` or `‼️`. The first code
+point may not be a modifier, a combining mark or U+200D. This accepts ZWJ
+sequences such as `🙂‍↔️`, skin tones, flags and `🕹️`, but rejects letters such as
 `日本語` or `é`, private-use characters, keycaps containing ASCII such as `1️⃣`,
 and subdivision flags containing Cf tag characters. A host whose Unicode data
 predates a newly added emoji rejects it, and the listing falls back to a default

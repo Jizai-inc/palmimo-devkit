@@ -283,16 +283,24 @@ def _check_thumbnail(raw: dict, errors: list[str]) -> Thumbnail | None:
                 return Thumbnail(path=value)
         elif (
             1 <= len(value) <= 16
-            and (
-                unicodedata.category(value[0]) == "So"
-                or (unicodedata.category(value[0]) in {"Sm", "Pd", "Po"} and value[1:2] == "\ufe0f")
-            )
-            and all(ord(c) > 127 for c in value)
-            and all(unicodedata.category(c) in _EMOJI_CATEGORIES or c == "\u200d" for c in value[1:])
+            and unicodedata.category(value[0]) not in {"Sk", "Mn", "Me"}
+            and value[0] != "\u200d"
+            and all(_is_emoji_code_point(value, index) for index in range(len(value)))
         ):
             return Thumbnail(emoji=value)
     errors.append("'thumbnail' must be an emoji or a relative image path (.png / .jpg / .jpeg / .webp)")
     return None
+
+
+def _is_emoji_code_point(value: str, index: int) -> bool:
+    char = value[index]
+    category = unicodedata.category(char)
+    if ord(char) <= 127:
+        return False
+    if category in _EMOJI_CATEGORIES or char == "\u200d":
+        return True
+    # Arrows and punctuation such as ↔ and ‼ are text unless U+FE0F asks for emoji presentation.
+    return category in {"Sm", "Pd", "Po"} and value[index + 1 : index + 2] == "\ufe0f"
 
 
 def _check_top_level_keys(raw: dict, errors: list[str]) -> None:

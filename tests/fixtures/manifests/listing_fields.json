@@ -581,6 +581,28 @@
       }
     },
     {
+      "name": "thumbnail: ZWJ sequence ending in an arrow with presentation selector",
+      "input": {
+        "thumbnail": "🙂‍↔️"
+      },
+      "expected": {
+        "ok": true,
+        "thumbnail": {
+          "emoji": "🙂‍↔️"
+        }
+      }
+    },
+    {
+      "name": "thumbnail: math symbol inside without presentation selector",
+      "input": {
+        "thumbnail": "💃↔"
+      },
+      "expected": {
+        "ok": false,
+        "path": "thumbnail"
+      }
+    },
+    {
       "name": "thumbnail: 17 code points rejected",
       "input": {
         "thumbnail": "😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀"
