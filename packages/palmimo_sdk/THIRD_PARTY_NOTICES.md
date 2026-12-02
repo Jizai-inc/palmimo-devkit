@@ -143,6 +143,19 @@ Applies to piper-plus text-to-speech (`palmimo_sdk.io.speaker`).
 
 - License: MIT
 - Source: https://github.com/ayutaz/piper-plus
+- Bundles g2p-en 2.1.0 (English grapheme-to-phoneme, Kyubyong Park and
+  Jongseok Kim, https://github.com/Kyubyong/g2p) as `piper_plus/_vendor/g2p_en`,
+  which is **not** MIT: Apache-2.0, with an MIT notice (Copyright (c) 2017
+  Keith Ito) for the text-normalization code it derives from. The wheel carries
+  both texts and a `NOTICE.txt` beside the bundled source.
+
+### onnxruntime
+
+- License: MIT
+- Copyright (c) Microsoft Corporation
+- Source: https://github.com/microsoft/onnxruntime
+- Installed through piper-plus's `cpu` extra; piper-plus runs its voice models
+  on it. The wheel carries its `LICENSE` and `ThirdPartyNotices.txt`.
 
 ### nltk
 
