@@ -37,9 +37,14 @@ import hashlib
 import http.client
 import os
 import shutil
+import stat
 import tempfile
 import urllib.request
 from pathlib import Path
+
+
+#: Permission bits that let an account other than the owner write a path.
+SHARED_WRITE_BITS = stat.S_IWGRP | stat.S_IWOTH
 
 
 def default_model_dir() -> Path:
@@ -68,7 +73,8 @@ def download_atomic(url: str, dest: str | Path, *, timeout: float = 30.0, sha256
     url : str
         Source URL (``urllib.request.urlopen`` — http(s) or file).
     dest : str | Path
-        Final destination path. Parent directory is created if missing.
+        Final destination path. Missing parent directories are created
+        without group or other write permission, whatever the umask.
     timeout : float
         Seconds allowed for connecting *and* for each individual socket read;
         a stalled server raises instead of hanging the caller forever.
@@ -80,7 +86,7 @@ def download_atomic(url: str, dest: str | Path, *, timeout: float = 30.0, sha256
         unverified or tampered file at *dest*.
     """
     dest_path = Path(dest)
-    dest_path.parent.mkdir(parents=True, exist_ok=True)
+    _make_dirs_without_shared_write(dest_path.parent)
     fd, tmp_name = tempfile.mkstemp(dir=str(dest_path.parent), prefix=f".{dest_path.name}.", suffix=".part")
     try:
         with os.fdopen(fd, "wb") as tmp_f, urllib.request.urlopen(url, timeout=timeout) as resp:
@@ -103,6 +109,34 @@ def download_atomic(url: str, dest: str | Path, *, timeout: float = 30.0, sha256
         with contextlib.suppress(OSError):
             os.unlink(tmp_name)
         raise
+
+
+def _make_dirs_without_shared_write(directory: Path) -> None:
+    """Create *directory* and its missing parents with no group or other write bit.
+
+    ``mkdir`` takes its mode from the umask, and under umask ``002`` a cache
+    directory comes out group-writable, which NLTK (3.10.4 and later) refuses
+    to read data from. Only directories created here are changed; existing
+    ones keep the mode their owner chose.
+
+    Parameters
+    ----------
+    directory : Path
+        Directory to create.
+    """
+    missing: list[Path] = []
+    current = directory
+    while not current.is_dir():
+        missing.append(current)
+        current = current.parent
+    for path in reversed(missing):
+        try:
+            path.mkdir()
+        except FileExistsError:
+            continue
+        mode = stat.S_IMODE(path.stat().st_mode)
+        if mode & SHARED_WRITE_BITS:
+            path.chmod(mode & ~SHARED_WRITE_BITS)
 
 
 def _sha256_of(path: str) -> str:
