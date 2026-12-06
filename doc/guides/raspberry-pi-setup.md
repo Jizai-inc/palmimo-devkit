@@ -164,10 +164,11 @@ sudo apt-get install -y libportaudio2
 ```
 
 TTS synthesizes in-process and plays each utterance with `aplay`. Without a
-`device_name_hint`, that playback goes to ALSA's `default`, which on a Pi with
-no desktop audio stack can be an HDMI port with no speaker on it (see the note
-on naming the audio device above). A failed playback is logged as a warning
-and recorded in the returned handle's `error`; playback that succeeds on the
+`device_name_hint`, or with one that matches no card (the USB speaker is not
+plugged in yet, for instance), that playback goes to ALSA's `default`, which on
+a Pi with no desktop audio stack can be an HDMI port with no speaker on it
+(see the note on naming the audio device above). A failed playback is logged
+as a warning and recorded in the returned handle's `error`; playback that succeeds on the
 wrong output is silent. Check the output before expecting speech:
 
 ```bash
