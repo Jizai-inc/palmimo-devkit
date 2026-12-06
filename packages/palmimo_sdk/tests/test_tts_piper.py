@@ -408,7 +408,7 @@ def test_preflight_with_fetch_false_refuses_an_nltk_cache_another_account_can_wr
     nltk_data = _group_writable_nltk_cache(cache_home, downloads)
     _touch_multilingual_voice(tmp_path / "en_X", "en_X")
 
-    with pytest.raises(RuntimeError, match="writable by another account"):
+    with pytest.raises(RuntimeError, match="writable or owned by another account"):
         PiperEngine(model_en="en_X", data_dir=str(tmp_path)).preflight("en", fetch=False)
 
     assert downloads.calls == []

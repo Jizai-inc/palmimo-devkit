@@ -20,6 +20,7 @@ import logging
 import os
 import re
 import shutil
+import stat
 import wave
 from collections.abc import Callable
 from json import JSONDecodeError, load
@@ -112,25 +113,41 @@ def _first_entry_others_can_write(root: Path) -> Path | None:
     """Return the first path at or under *root* that NLTK refuses to trust, or ``None``.
 
     Mirrors NLTK's own test (3.10.4 and later): an entry owned by an account
-    other than this one or root, or carrying a group or other write bit.
+    other than this one or root, or carrying a group or other write bit. The
+    root is judged through a symlink, and a link inside it by its owner only.
     """
-    if os.name != "posix" or not root.exists():
+    if os.name != "posix" or not root.is_dir():
         return None
-    candidates = [root]
+    if not _owned_and_private(root.stat()):
+        return root
     for current, dirs, files in os.walk(root):
-        candidates.extend(Path(current) / name for name in dirs + files)
-    for path in candidates:
-        info = path.lstat()
-        if info.st_uid not in (os.geteuid(), 0) or info.st_mode & SHARED_WRITE_BITS:
-            return path
+        for name in dirs + files:
+            path = Path(current) / name
+            try:
+                info = path.lstat()
+            except FileNotFoundError:
+                continue
+            if stat.S_ISLNK(info.st_mode):
+                if info.st_uid not in (os.geteuid(), 0):
+                    return path
+            elif not _owned_and_private(info):
+                return path
     return None
 
 
-def _discard_nltk_cache_others_can_write(cache_dir: Path, *, fetch: bool) -> None:
+def _owned_and_private(info: os.stat_result) -> bool:
+    """Return whether *info* is owned by this account or root and has no group or other write bit."""
+    return info.st_uid in (os.geteuid(), 0) and not info.st_mode & SHARED_WRITE_BITS
+
+
+def _discard_nltk_cache_others_can_write(cache_dir: Path, *, fetch: bool) -> bool:
     """Remove the SDK's NLTK cache when another account could have written to it.
 
     A file changed while its directory was writable keeps the change after a
     ``chmod``, so the data is fetched again rather than repaired in place.
+
+    Returns:
+        Whether the cache was removed.
 
     Raises:
         RuntimeError: The cache is writable by another account and fetching is
@@ -138,8 +155,8 @@ def _discard_nltk_cache_others_can_write(cache_dir: Path, *, fetch: bool) -> Non
     """
     loose = _first_entry_others_can_write(cache_dir)
     if loose is None:
-        return
-    problem = f"NLTK will not read {cache_dir}: {loose} is writable by another account"
+        return False
+    problem = f"NLTK will not read {cache_dir}: {loose} is writable or owned by another account"
     if not fetch:
         raise RuntimeError(f"{problem}; remove {cache_dir}, then run: {_nltk_download_hint()}")
     try:
@@ -147,6 +164,7 @@ def _discard_nltk_cache_others_can_write(cache_dir: Path, *, fetch: bool) -> Non
     except OSError as exc:
         raise RuntimeError(f"{problem}, and removing it failed: {exc}; remove {cache_dir} by hand") from exc
     logger.warning("%s; removed it to download the data again", problem)
+    return True
 
 
 def _nltk_module() -> Any:
@@ -160,9 +178,9 @@ def ensure_nltk_data(*, fetch: bool = True) -> None:
     """Make English phonemization data available in the shared model cache.
 
     Existing NLTK search paths are honored before fetching.  The SDK cache is
-    also added to ``nltk.data.path`` before g2p_en can be imported.  A cache
-    another account can write to is removed and fetched again, since NLTK
-    refuses to read it.
+    also added to ``nltk.data.path`` before g2p_en can be imported.  When a
+    lookup fails and the SDK cache is writable by another account, which NLTK
+    refuses, the cache is removed and every resource is fetched again.
 
     Args:
         fetch: When ``False``, report missing data without downloading it.
@@ -175,7 +193,6 @@ def ensure_nltk_data(*, fetch: bool = True) -> None:
     """
     nltk = _nltk_module()
     cache_dir = _nltk_data_dir()
-    _discard_nltk_cache_others_can_write(cache_dir, fetch=fetch)
     cache_text = str(cache_dir)
     if cache_text not in nltk.data.path:
         nltk.data.path.append(cache_text)
@@ -201,6 +218,10 @@ def ensure_nltk_data(*, fetch: bool = True) -> None:
                     f"NLTK resource {package!r} is corrupted at {corrupt_archive}; run: {_nltk_download_hint()}"
                 ) from exc
         except LookupError:
+            if _discard_nltk_cache_others_can_write(cache_dir, fetch=fetch):
+                # Resources found earlier in this loop may have lived in the removed cache.
+                ensure_nltk_data(fetch=fetch)
+                return
             incomplete_dir = _find_nltk_directory(nltk.data.path, directory)
             if incomplete_dir is not None:
                 raise RuntimeError(
@@ -228,7 +249,8 @@ def ensure_nltk_data(*, fetch: bool = True) -> None:
             if loose is not None:
                 raise RuntimeError(
                     f"NLTK resource {package!r} was downloaded to {cache_dir}, but NLTK will not read it: "
-                    f"{loose} is writable by another account; run: chmod -R go-w {cache_dir}"
+                    f"{loose} is writable or owned by another account; make {cache_dir} owned by this account "
+                    f"and run: chmod -R go-w {cache_dir}"
                 ) from exc
             raise RuntimeError(
                 f"NLTK resource {package!r} was downloaded to {cache_dir}, but NLTK cannot find it; "
