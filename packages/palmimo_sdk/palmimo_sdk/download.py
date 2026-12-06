@@ -114,10 +114,10 @@ def download_atomic(url: str, dest: str | Path, *, timeout: float = 30.0, sha256
 def _make_dirs_without_shared_write(directory: Path) -> None:
     """Create *directory* and its missing parents with no group or other write bit.
 
-    ``mkdir`` takes its mode from the umask, and under umask ``002`` a cache
-    directory comes out group-writable, which NLTK (3.10.4 and later) refuses
-    to read data from. Only directories created here are changed; existing
-    ones keep the mode their owner chose.
+    Under umask ``002`` a plain ``mkdir`` makes a cache directory
+    group-writable, which NLTK (3.10.4 and later) refuses to read data from.
+    The umask can still narrow the mode further. Existing directories keep the
+    mode their owner chose.
 
     Parameters
     ----------
@@ -130,13 +130,8 @@ def _make_dirs_without_shared_write(directory: Path) -> None:
         missing.append(current)
         current = current.parent
     for path in reversed(missing):
-        try:
-            path.mkdir()
-        except FileExistsError:
-            continue
-        mode = stat.S_IMODE(path.stat().st_mode)
-        if mode & SHARED_WRITE_BITS:
-            path.chmod(mode & ~SHARED_WRITE_BITS)
+        with contextlib.suppress(FileExistsError):
+            path.mkdir(mode=0o777 & ~SHARED_WRITE_BITS)
 
 
 def _sha256_of(path: str) -> str:
