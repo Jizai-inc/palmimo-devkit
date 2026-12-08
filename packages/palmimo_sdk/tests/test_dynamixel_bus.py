@@ -182,6 +182,27 @@ def make_bus(reader: FakeSyncReader, motors: dict[str, int]) -> DynamixelBus:
 MOTORS = {"leg_1_yaw": 1, "leg_1_pitch1": 2, "leg_1_pitch2": 3}
 
 
+@pytest.mark.parametrize("direction", [-1, 0, 1])
+def test_read_telemetry_converts_signed_register_bytes_to_physical_units(direction: int) -> None:
+    from palmimo_sdk.io.dynamixel import DynamixelDriver
+
+    # Wire bytes, including two's complement, independent of the decoder's table.
+    answer = [0] * 23
+    answer[0:2] = list((direction * 885).to_bytes(2, "little", signed=True))
+    answer[4:8] = list((direction * 100).to_bytes(4, "little", signed=True))
+    reader = FakeSyncReader({1: answer})
+    bus = make_bus(reader, {"leg_1_yaw": 1})
+    driver = DynamixelDriver()
+    driver._bus = bus
+
+    telemetry = driver.read_telemetry()
+
+    assert telemetry.velocity == {"leg_1_yaw": pytest.approx(direction * 137.4)}
+    assert telemetry.pwm == {"leg_1_yaw": pytest.approx(direction * 100.0)}
+    assert reader.tx_calls == 1
+    assert (reader.start_address, reader.data_length) == (124, 23)
+
+
 def test_sync_read_span_reads_every_motor_that_answers() -> None:
     answer = build_buffer(current=812, decivolts=47, celsius=41)
     bus = make_bus(FakeSyncReader({1: answer, 2: answer, 3: answer}), MOTORS)

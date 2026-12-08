@@ -9,7 +9,7 @@ from typing import Any
 
 import pytest
 
-from palmimo_sdk import SAFE_MAX_TICK, SAFE_MIN_TICK, Palmimo, ServoDriver
+from palmimo_sdk import SAFE_MAX_TICK, SAFE_MIN_TICK, Palmimo, ServoDriver, ServoTelemetry
 from palmimo_sdk.engine import MotionEngine
 
 
@@ -359,6 +359,21 @@ def test_gesture_release_restores_driver_configured_default() -> None:
     robot.stop()
     robot.step()
     assert ("pv", 500, None) in driver.tuning
+
+
+def test_servo_telemetry_preserves_legacy_positional_arguments() -> None:
+    telemetry = ServoTelemetry(
+        {"neck_yaw": 10}, {"neck_yaw": 4.7}, {"neck_yaw": 30}, {"neck_yaw": 2048}, ("silent",), ("unreached",)
+    )
+
+    assert telemetry.current == {"neck_yaw": 10}
+    assert telemetry.voltage == {"neck_yaw": 4.7}
+    assert telemetry.temperature == {"neck_yaw": 30}
+    assert telemetry.position == {"neck_yaw": 2048}
+    assert telemetry.silent == ("silent",)
+    assert telemetry.unreached == ("unreached",)
+    assert telemetry.velocity == {}
+    assert telemetry.pwm == {}
 
 
 def test_read_telemetry_is_optional_and_names_the_driver_that_lacks_it() -> None:

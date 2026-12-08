@@ -96,6 +96,8 @@ class FakeBus:
             name: {
                 "Hardware_Error_Status": 0,
                 "Present_Current": 100,
+                "Present_Velocity": 0,
+                "Present_PWM": 0,
                 "Present_Input_Voltage": 47,
                 "Present_Temperature": 30,
                 "Present_Position": tick if (tick := self.present.get(name)) is not None else NEUTRAL,
@@ -1064,12 +1066,14 @@ def test_connect_timeout_closes_late_arriving_bus_once_worker_unblocks() -> None
     assert not driver.is_connected  # the late cleanup never assigns driver._bus
 
 
-def test_read_telemetry_returns_each_signal_in_its_own_unit() -> None:
-    """Current stays raw; voltage becomes volts; temperature is already °C."""
+@pytest.mark.parametrize("direction", [-1, 0, 1])
+def test_read_telemetry_returns_each_signal_in_its_own_unit(direction: int) -> None:
     driver, bus, _ = make_driver()
     driver.connect()
     bus.telemetry["leg_1_yaw"] = {
         "Present_Current": 812,
+        "Present_Velocity": direction * 100,
+        "Present_PWM": direction * 885,
         "Present_Position": 2100,
         "Present_Input_Voltage": 47,
         "Present_Temperature": 41,
@@ -1081,10 +1085,12 @@ def test_read_telemetry_returns_each_signal_in_its_own_unit() -> None:
     assert telemetry.position["leg_1_yaw"] == 2100
     assert telemetry.voltage["leg_1_yaw"] == pytest.approx(4.7)
     assert telemetry.temperature["leg_1_yaw"] == 41
+    assert telemetry.velocity["leg_1_yaw"] == pytest.approx(direction * 137.4)
+    assert telemetry.pwm["leg_1_yaw"] == pytest.approx(direction * 100.0)
 
 
 def test_read_telemetry_reads_every_signal_in_one_sweep() -> None:
-    """Four signals, one bus transaction — the whole point of the span read."""
+    """Every signal shares one bus transaction."""
     driver, bus, _ = make_driver()
     driver.connect()
 
@@ -1092,7 +1098,14 @@ def test_read_telemetry_reads_every_signal_in_one_sweep() -> None:
 
     assert len(bus.span_reads) == 1
     fields, _motors = bus.span_reads[0]
-    assert set(fields) == {"Present_Current", "Present_Position", "Present_Input_Voltage", "Present_Temperature"}
+    assert set(fields) == {
+        "Present_Current",
+        "Present_Position",
+        "Present_Input_Voltage",
+        "Present_Temperature",
+        "Present_Velocity",
+        "Present_PWM",
+    }
 
 
 def test_read_telemetry_omits_a_motor_that_did_not_answer() -> None:
@@ -1107,6 +1120,8 @@ def test_read_telemetry_omits_a_motor_that_did_not_answer() -> None:
     assert "leg_1_pitch1" not in telemetry.voltage
     assert "leg_1_pitch1" not in telemetry.temperature
     assert "leg_1_pitch1" not in telemetry.position
+    assert "leg_1_pitch1" not in telemetry.velocity
+    assert "leg_1_pitch1" not in telemetry.pwm
     assert "leg_1_pitch1" in telemetry.silent
 
 
@@ -1134,13 +1149,13 @@ def test_read_telemetry_sweeps_only_the_requested_motors() -> None:
     assert bus.span_reads[0][1] == ("leg_2_yaw",)
 
 
-def test_read_telemetry_span_stays_inside_the_current_to_temperature_range() -> None:
-    """Position rides inside the existing sweep: the span must not grow past Present_Current..Present_Temperature."""
+def test_read_telemetry_span_adds_only_two_bytes_for_pwm() -> None:
     from palmimo_sdk.io._dynamixel_bus import CONTROL_TABLE, span_of
     from palmimo_sdk.io.dynamixel import TELEMETRY_REGISTERS
 
     start, length = span_of(TELEMETRY_REGISTERS)
-    assert start == CONTROL_TABLE["Present_Current"][0]
+    assert start == CONTROL_TABLE["Present_PWM"][0] == 124
+    assert length == 23
     assert start + length == CONTROL_TABLE["Present_Temperature"][0] + CONTROL_TABLE["Present_Temperature"][1]
 
 
