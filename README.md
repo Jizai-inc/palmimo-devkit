@@ -237,6 +237,14 @@ Licensed under the [Apache License 2.0](LICENSE), except the robot model
 `docs-site/public/models/palmimo.glb`, which is a display-only asset under
 [its own notice](docs-site/public/models/LICENSE).
 
+The default Japanese voice of `Speaker`, `ja_JP-tsukuyomi-chan-medium`, is
+downloaded on first use and is not covered by this license. It follows the
+Tsukuyomi-chan Corpus terms: free for commercial and non-commercial use, but
+publishing its synthesized speech (in a video, a stream, or any other public
+release) requires a credit notice. See
+[the notice in the installation guide](doc/guides/installation.md#license-notice-for-ja_jp-tsukuyomi-chan-medium)
+for the terms and the required wording.
+
 Hardware design files are not included at this time; any future hardware
 release will carry its own license.
 
