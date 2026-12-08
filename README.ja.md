@@ -158,6 +158,8 @@ for _ in range(100):
 
 [Apache License 2.0](LICENSE) に基づいてライセンスされています。ただし、ロボットモデル `docs-site/public/models/palmimo.glb` は表示専用の素材で、[独自の通知](docs-site/public/models/LICENSE)に従います。
 
+`Speaker` の既定の日本語音声 `ja_JP-tsukuyomi-chan-medium` は初回使用時にダウンロードされ、このライセンスの対象外です。この音声はつくよみちゃんコーパスの利用規約に従います。商用・非商用ともに無料で使えますが、合成した音声を動画、配信、その他の形で公開する場合はクレジット表記が必要です。規約と必要な表記は[インストールガイドの注意](doc/ja/guides/installation.md#ja_jp-tsukuyomi-chan-medium-のライセンスに関する注意)を参照してください。
+
 現時点でハードウェアの設計ファイルは含まれていません。将来ハードウェアを公開する場合には、別途ライセンスを付与します。
 
 ## 📚 引用
