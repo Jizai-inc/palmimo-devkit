@@ -6,6 +6,8 @@ path without any real socket I/O.
 """
 
 import hashlib
+import os
+import stat
 from pathlib import Path
 
 import pytest
@@ -35,6 +37,22 @@ def test_download_atomic_creates_parent_dir(tmp_path: Path) -> None:
     download_atomic(_file_url(src), dest)
 
     assert dest.read_bytes() == b"payload"
+
+
+@pytest.mark.skipif(os.name != "posix", reason="group and other write bits are POSIX permissions")
+def test_download_atomic_creates_parent_dirs_without_group_write_when_umask_allows_it(tmp_path: Path) -> None:
+    src = tmp_path / "src.bin"
+    src.write_bytes(b"payload")
+    dest = tmp_path / "nested" / "sub" / "dest.bin"
+
+    previous = os.umask(0o002)
+    try:
+        download_atomic(_file_url(src), dest)
+    finally:
+        os.umask(previous)
+
+    for directory in (tmp_path / "nested", tmp_path / "nested" / "sub"):
+        assert stat.S_IMODE(directory.stat().st_mode) & (stat.S_IWGRP | stat.S_IWOTH) == 0
 
 
 def test_download_atomic_succeeds_when_sha256_matches(tmp_path: Path) -> None:
