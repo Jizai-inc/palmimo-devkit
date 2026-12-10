@@ -669,7 +669,7 @@ peripherals half-closed and the servos still energised.
 ### `robot.set_expression(name: str, hold_ms: int = 0) -> str | None`
 Deprecated display alias using the [legacy expression map](#migration-from-01x).
 See that section for name resolution. Calls emit `DeprecationWarning`. `hold_ms > 0` returns to idle after that many milliseconds;
-`0` holds until another display command. Returns the successful firmware reply,
+`0` holds until another display command, or until an asset marked to play once ends. Returns the successful firmware reply,
 or `None` when no display is attached. With an attached display, malformed names
 or invalid `hold_ms` raise `ValueError`; unsupported names and playback failures
 raise `FaceDisplayError` rather than returning an `ERR` reply.
@@ -1597,7 +1597,7 @@ contract. `disconnect()` closes the port and invalidates the catalog cache.
 
 | Method | Result and behavior |
 |---|---|
-| `play(id, hold_ms=None)` | Reply string. Loops a standard asset or a present, described asset of the current app. A positive integer `hold_ms` returns to idle afterwards; `None` holds indefinitely. Accepts a [display name](#display-names) or full ID; replies always contain the full ID. Explicit standard IDs remain permitted when absent from the catalog; firmware reports missing assets. Invalid or unowned inputs raise `ValueError` before sending PLAY |
+| `play(id, hold_ms=None)` | Reply string. Plays a standard asset or a present, described asset of the current app, repeating as the asset is marked (see `PLAY` in the [display protocol](display-protocol.md)). A positive integer `hold_ms` returns to idle afterwards; `None` keeps playing until the next display command, or until an asset marked to play once ends. Accepts a [display name](#display-names) or full ID; replies always contain the full ID. Explicit standard IDs remain permitted when absent from the catalog; firmware reports missing assets. Invalid or unowned inputs raise `ValueError` before sending PLAY |
 | `stop()` / `idle()` | Reply string. Idle screen, leaving live frames and resetting parameters; `idle()` is a compatibility alias |
 | `param(sid, *values)` | Reply string. Finite decimal slot values. `ERR PARAM NOSLOT` logs a warning and is returned without an exception, allowing standard assets to be replaced by images |
 | `on_tap(callback)` | Registers `callback(x, y)`, or `None` to unsubscribe. Coordinates are panel pixels, 0–479 |
@@ -1610,7 +1610,7 @@ contract. `disconnect()` closes the port and invalidates the catalog cache.
 | `asset_info(id)` | The same metadata plus `params`, a dictionary from slot IDs to integer dimensions; follows every slot page. Invalid asset metadata returns `None`; invalid slots are omitted with a warning |
 | `stream_frame(w, h, rgb565_bytes)` | Reply string. One RGB565 little-endian frame, integer dimensions 1–169 and exactly `w * h * 2` bytes. Transfers at most 16 KiB ahead of ACKs and waits for the final response |
 | `catalog(tags=(), locale=None)` | List of the described entries below, matching **all** requested tags |
-| `set_expression(name, hold_ms=0)` | Deprecated playback using the [legacy expression map](#migration-from-01x). Emits `DeprecationWarning`; `0` holds indefinitely. Malformed names or invalid holds raise `ValueError`; unsupported names and playback failures raise `FaceDisplayError` |
+| `set_expression(name, hold_ms=0)` | Deprecated playback using the [legacy expression map](#migration-from-01x). Emits `DeprecationWarning`; `0` holds until another display command, or until an asset marked to play once ends. Malformed names or invalid holds raise `ValueError`; unsupported names and playback failures raise `FaceDisplayError` |
 | `list_expressions()` | Deprecated space-separated standard names from `catalog()`. Emits `DeprecationWarning`; use `catalog()` for metadata |
 
 The reader always runs, including while no command is pending. Tap callbacks and

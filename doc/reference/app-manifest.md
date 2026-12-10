@@ -191,6 +191,11 @@ description = "Eye colour as RGBA, 0-1 each."
 | `[assets.<name>.params.<sid>]` | table | no | One table per Lottie slot the app changes at run time. `<sid>` matches `^[a-z0-9_]{1,32}$` and must be a slot of that Lottie file; `description` (1-200 characters) is required. Only a Lottie file may have params. Slots of the file that are not declared here stay at their defaults and are not offered to an agent |
 | `[assets] include` | string | no | A TOML file in the app directory (relative, no `..`, not a symlink) whose only top-level key is `assets`, holding more `[assets.<name>]` tables in the same form. Its `file` paths are relative to the app directory, like the manifest's. It may not have an `include` of its own, and names must not repeat across the two files |
 
+A Lottie file chooses how it repeats with markers: one named `loop` makes it
+repeat from that frame after the first full pass, and one named `once` makes it
+play once and return to the idle screen. Without either it repeats whole. The
+exact rules are in [Display assets](https://github.com/Jizai-inc/palmimo-image/blob/main/doc/display-assets.md).
+
 The host checks that the standard assets plus this app's assets fit the
 display's storage and refuses the install otherwise. While the app runs, the
 host writes the resolved declarations — includes expanded, translations

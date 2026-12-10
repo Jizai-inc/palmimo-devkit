@@ -248,7 +248,7 @@ LeRobot プラグインのスクリプトは LeRobot の `DynamixelMotorsBus` �
 終了処理のある段階で `BaseException` が送出されても、途中で処理を終えません。例えば、Ctrl+C の連打で周辺機器のクローズ中に `KeyboardInterrupt` が届いた場合です。残りの処理も実行し、ドライバーの切断でトルクを切ってから再送出します（複数届いた場合は最初のもの）。これは `connect()` 自身の `BaseException` に対するロールバックと同じです。割り込みは `Exception` ではないため、各段階を `Exception` だけで保護すると、周辺機器が半分閉じたまま、サーボが通電した状態で抜けてしまいます。
 
 ### `robot.set_expression(name: str, hold_ms: int = 0) -> str | None`
-[0.1.x からの移行](#01x-からの移行)を使う非推奨の別名です。名前の解決規則は同節を参照してください。呼び出すと `DeprecationWarning` を出します。`hold_ms > 0` ならそのミリ秒数の後に待機画面へ戻り、`0` なら次の表示コマンドまで保持します。成功時は FW の応答行を返し、ディスプレイがなければ `None` を返します。ディスプレイがある場合、不正な名前や保持時間は `ValueError`、未対応の名前や再生失敗は `FaceDisplayError` を送出し、`ERR` の文字列は返しません。[FaceDisplay](#facedisplay) のアセット API を参照してください。
+[0.1.x からの移行](#01x-からの移行)を使う非推奨の別名です。名前の解決規則は同節を参照してください。呼び出すと `DeprecationWarning` を出します。`hold_ms > 0` ならそのミリ秒数の後に待機画面へ戻り、`0` なら次の表示コマンドまで、または 1 回だけ再生するアセットが終わるまで保持します。成功時は FW の応答行を返し、ディスプレイがなければ `None` を返します。ディスプレイがある場合、不正な名前や保持時間は `ValueError`、未対応の名前や再生失敗は `FaceDisplayError` を送出し、`ERR` の文字列は返しません。[FaceDisplay](#facedisplay) のアセット API を参照してください。
 
 ### `robot.say(text: str, lang: str | None = None) -> SpeechHandle | None`
 取り付けたスピーカーで `text` を話します（ノンブロッキング）。`lang`（`"en"` / `"ja"`）はスピーカーのデフォルト音声を上書きします。キューに入れた発話の `SpeechHandle` を返し、スピーカーが取り付けられていなければ `None` です（何もしません）。
@@ -698,7 +698,7 @@ except PortDetectionError as e:
 
 | メソッド | 戻り値と動作 |
 |---|---|
-| `play(id, hold_ms=None)` | 応答文字列。[表示名](#表示名)または ID 全体で標準と自アプリの資産を再生します。正の整数 `hold_ms` はその後に待機画面へ戻し、`None` は無期限です。応答は ID 全体を含みます。明示した標準 ID は目録になくても送信し、欠落は FW が報告します。不正または所有者が異なる指定は PLAY 前に `ValueError` です |
+| `play(id, hold_ms=None)` | 応答文字列。[表示名](#表示名)または ID 全体で標準と自アプリの資産を再生します。くり返し方はアセットの指定に従います（[通信プロトコル](display-protocol.md)の `PLAY` を参照）。正の整数 `hold_ms` はその後に待機画面へ戻し、`None` は次の表示コマンドまで、または 1 回だけ再生するアセットが終わるまで再生を続けます。応答は ID 全体を含みます。明示した標準 ID は目録になくても送信し、欠落は FW が報告します。不正または所有者が異なる指定は PLAY 前に `ValueError` です |
 | `stop()` / `idle()` | 応答文字列。ライブフレームを終了して待機画面へ戻り、パラメーターをリセットします。`idle()` は互換用の別名です |
 | `param(sid, *values)` | 応答文字列。有限の十進数値をスロットへ設定します。`ERR PARAM NOSLOT` は警告ログを出してそのまま返し、例外にしません。標準アセットを画像に差し替えられます |
 | `on_tap(callback)` | `callback(x, y)` を登録し、`None` で解除します。座標はパネルの画素、0〜479 です |
@@ -711,7 +711,7 @@ except PortDetectionError as e:
 | `asset_info(id)` | 同じメタデータと、スロット ID を整数の次元へ対応付ける `params` を返します。スロットの全ページをたどります。不正なアセットのメタデータなら `None` を返し、不正なスロットは警告して省きます |
 | `stream_frame(w, h, rgb565_bytes)` | 応答文字列。RGB565 little-endian の 1 フレームです。整数の寸法は 1〜169、長さはちょうど `w * h * 2` バイトです。ACK より最大 16 KiB まで先行し、最終応答を待ちます |
 | `catalog(tags=(), locale=None)` | 下記のエントリーの一覧です。指定した**すべての**タグに一致するものを返します |
-| `set_expression(name, hold_ms=0)` | [0.1.x からの移行](#01x-からの移行)による非推奨の再生です。`DeprecationWarning` を出し、`0` は無期限です。不正な名前や保持時間は `ValueError`、未対応の名前や再生失敗は `FaceDisplayError` を送出します |
+| `set_expression(name, hold_ms=0)` | [0.1.x からの移行](#01x-からの移行)による非推奨の再生です。`DeprecationWarning` を出し、`0` は次の表示コマンドまで、または 1 回だけ再生するアセットが終わるまで保持します。不正な名前や保持時間は `ValueError`、未対応の名前や再生失敗は `FaceDisplayError` を送出します |
 | `list_expressions()` | 非推奨の、`catalog()` にある標準名をスペースで区切った文字列です。`DeprecationWarning` を出します。メタデータには `catalog()` を使います |
 
 受信スレッドは、コマンドの待機中でなくても常に動きます。タップと `on_power_event(bool)` のコールバックはこのスレッドで実行します。短くスレッドセーフにし、重い処理はアプリのイベントループへ渡してください。コールバックから同期的な表示コマンドを呼ぶと `FaceDisplayError` になります。コールバックの例外はログに記録し、受信は継続します。コマンドは最終応答まで直列化し、イベントを読み飛ばします。`timeout` は各コマンドまたはフレーム転送全体の上限です。ポートを開く処理には別の `connect_timeout` を使います。FW の最終エラーは上記の NOSLOT を除いて `FaceDisplayError` になります。タイムアウト、不正な応答、転送の中断、I/O の失敗、`ERR XFER TIMEOUT` では接続を閉じます。遅延応答を別のコマンドの応答として扱わないよう、再利用の前に再接続してください。保存用の PUT、DEL、READ は公開しません。

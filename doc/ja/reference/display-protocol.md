@@ -43,9 +43,9 @@ FW v1（0.1.x）は異なるプロトコルを使い、v2 より前の SDK を�
 | `ASSET LIST [<index>]` | `OK ASSET LIST next=<index\|-> <entry> …` | 各エントリーは `<id>:<kind>:<bytes>:<crc32>` で、現在の `kind` は `vector`、`image`、`gif` です。クライアントは他の kind も受け付けます。順序は固定です。`<index>`（十進数、既定は `0`）は最初に列挙する位置です。行に収まらない分は `next` から続きます。 |
 | `ASSET INFO <id> [<index>]` | `OK ASSET INFO <id> kind=<kind> bytes=<n> crc32=<crc32> next=<index\|-> params=<sid>/<dim>,…\|-` | `PARAM` で設定できるスロットを固定順序で返します。`<index>`（十進数、既定は `0`）は最初に列挙するスロットの位置です。行に収まらない分は `next` から続きます。存在しないアセットには `ERR ASSET UNKNOWN` を返します。 |
 | `ASSET READ <id>` | `OK ASSET READ <id>` | [読み取り転送](#転送)です。 |
-| `PLAY <id> [hold_ms]` | `OK PLAY <id>` | アセットをループ再生します。`hold_ms` があれば、その時間の後に待機画面へ戻ります。`STREAM` と `FRAME` を終了し、すべての `PARAM` をリセットします。存在しない場合は `ERR PLAY UNKNOWN`、電源が切れていれば `ERR PLAY POWEROFF`、電源ダイアログが開いていれば `ERR PLAY BUSY` です。 |
+| `PLAY <id> [hold_ms]` | `OK PLAY <id>` | アセットを再生します。ベクターアセットは Lottie のマーカーに従ってくり返します。既定では全体を、`loop` マーカーがあれば 1 回通して再生した後はその位置から、`once` マーカーがあれば 1 回だけ再生して待機画面へ戻ります。GIF は全体をくり返します。`hold_ms` があれば、代わりにその時間の後に待機画面へ戻ります。`once` のアセットはそれまで最後のコマで止まります。`STREAM` と `FRAME` を終了し、すべての `PARAM` をリセットします。存在しない場合は `ERR PLAY UNKNOWN`、電源が切れていれば `ERR PLAY POWEROFF`、電源ダイアログが開いていれば `ERR PLAY BUSY` です。 |
 | `STOP` | `OK STOP` | 待機画面へ戻ります。`STREAM` と `FRAME` を終了し、すべての `PARAM` をリセットします。 |
-| `PARAM <sid> <v1> [v2 …]` | `OK PARAM <sid>` | 再生中のベクターアセットのスロットを上書きします。値は十進浮動小数点数で、個数はスロットの次元に一致する必要があります。再生中のアセットにスロットがなければ（標準アセットが画像に差し替えられた場合など）、`ERR PARAM NOSLOT` です。クライアントは警告として扱います。 |
+| `PARAM <sid> <v1> [v2 …]` | `OK PARAM <sid>` | 再生中のベクターアセットのスロットを上書きします。値は十進浮動小数点数で、個数はスロットの次元に一致する必要があります。再生中のアセットにスロットがなければ（標準アセットが画像に差し替えられた場合や、`once` のアセットが終わって待機画面に戻った後など）、`ERR PARAM NOSLOT` です。クライアントは警告として扱います。 |
 | `STREAM <w> <h> RGB565 <crc32>` | `OK STREAM` | ライブ映像の 1 フレームの[転送](#転送)です。`1 ≤ w, h ≤ 169`、RGB565 little-endian、`w × h × 2` バイトです。完成後に表示します。電源が切れていれば `ERR STREAM POWEROFF` です。 |
 
 platform 専用コマンドは `palmimo_sdk` では公開しません。FW 自体は送信者を区別できません。
