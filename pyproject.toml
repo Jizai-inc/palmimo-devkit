@@ -66,16 +66,6 @@ testpaths = [
 # (`io/_dynamixel_bus.py`); the floor is set with it counted, not excluded.
 source = ["palmimo_sdk"]
 
-[tool.uv]
-# g2p-en declares a dependency on `distance` but never imports it (verified by
-# grepping the installed package); `distance` is GPL-2.0, so override g2p-en's
-# metadata to drop the unused declaration rather than carry a GPL package in
-# the lockfile.
-[[tool.uv.dependency-metadata]]
-name = "g2p-en"
-version = "2.1.0"
-requires-dist = ["inflect", "nltk", "numpy"]
-
 [tool.uv.workspace]
 # Each example under examples/ is its own standalone uv project (its own
 # pyproject.toml and uv.lock, depending on palmimo-sdk from PyPI) rather than

@@ -44,11 +44,6 @@ members = [
     "palmimo-sdk",
 ]
 
-[[manifest.dependency-metadata]]
-name = "g2p-en"
-version = "2.1.0"
-requires-dist = ["inflect", "nltk", "numpy"]
-
 [[package]]
 name = "ai-edge-litert"
 version = "2.4.1"
