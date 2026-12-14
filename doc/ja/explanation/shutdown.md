@@ -33,7 +33,7 @@
 | エントリーポイント | 現状 |
 |---|---|
 | ユーザースクリプト（`with Palmimo() as robot:`） | 対応済みです。呼び出し元がこのモジュールに触れなくても、`Palmimo.disconnect()` 自身が規則を強制します。後述します。 |
-| MCP サーバー（`palmimo_sdk/mcp/__main__.py`） | 終了シグナルでパークします。独自の `interrupt_on_signals` 相当の処理と `_signals.signals_ignored` を使います。後続の変更でこのモジュールに移行しますが、その際に動作は変わりません。 |
+| MCP サーバー（`palmimo_sdk/mcp/__main__.py`） | SIGINT・SIGTERM・SIGHUP でパークし、そのあと同じシグナルでプロセスを終了します。独自の `interrupt_on_signals` 相当の処理と `_signals.signals_ignored` を使います。SIGINT も同じ経路にしています。stdio トランスポートはキャンセルできないワーカースレッドで stdin を読むため、クライアントが stdin を開いている間は `asyncio.Runner` のキャンセルが完了せず、通常のインタープリター終了もこのスレッドを待ち続けるからです。後続の変更でこのモジュールに移行しますが、その際に動作は変わりません。 |
 | コンパニオンのパイプライン CLI / TUI | 対応済みです。CLI は `loop_stop_on_signals` で停止し、`Runtime.aclose()` の間は SIGINT を含む以後の停止シグナルをすべて無視します。そのため、2 回目の Ctrl+C でこの後始末が短くなることはありません。TUI は `interrupt_on_signals` で SIGTERM/SIGHUP を `KeyboardInterrupt` に変換し、`signals_ignored(*TERMINATING_SIGNALS)` の内側に置くことで、そこからパークまで無視し続けます。この経路では、`aclose()` の残りを実行せずにロボットをパークします。 |
 | ウェイクワードエージェント（`examples/agents/wakeword/palmimo_wakeword_agent/main.py`） | 対応済みです。`connect()` とマイクを開く処理の間は、`interrupt_on_signals` が SIGTERM/SIGHUP を `KeyboardInterrupt` に変換します。待ち受けループの間は `stop_flag_on_signals` を使い、ループはチャンクごとにフラグを確認し、実行中のコマンドはキャンセルします。ループ内で 2 回目のシグナルを受けると、外側の例外を送出するハンドラーに処理が移ります。どちらも `signals_ignored(*TERMINATING_SIGNALS)` の内側にあり、どの経路も `finally` の `park()` で終わります。ループが停止確認で終わった場合は脚を中立に戻してから、割り込みで終わった場合は脚を戻さずにトルクを切ります。音声が届かなくなったマイクで止まっているループは確認に到達しないため、そこから抜ける手段は 2 回目のシグナルです。 |
 | コンパニオンのリアルタイム | 未対応です。独自の停止処理を持ち、別途このモジュールへ移行します。 |
