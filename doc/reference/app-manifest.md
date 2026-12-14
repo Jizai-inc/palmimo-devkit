@@ -99,6 +99,14 @@ person installing it can rename it before install completes. Because the
 namespace already carries the organization or vendor, avoid putting one in
 `name` — no `palmimo-` or similar prefix.
 
+The ID is fixed once the app is installed. If a later version changes
+`name`, updating the app keeps the same ID; only the name the host shows
+next to the ID follows the new manifest. An app registered on
+[apps.palmimo.dev](https://apps.palmimo.dev) keeps its app name the same
+way: the site takes it from `name` at registration, offers it as the default
+name part of the ID to devices that install the app from the site, and does
+not change it when a later version changes `name`.
+
 ## Fields
 
 | Key | Type | Required | Rule |
