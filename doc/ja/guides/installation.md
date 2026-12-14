@@ -46,6 +46,12 @@ uv run python -m nltk.downloader \
   averaged_perceptron_tagger averaged_perceptron_tagger_eng cmudict
 ```
 
+NLTK は、他のアカウントが書き込めるディレクトリのデータを読み込みません。ダウンローダーもコピーも umask に従ってディレクトリを作るため、umask が `002` だとグループ書き込み可になります。コピーしたあと、ロボット上でディレクトリを所有者専用にしてください。
+
+```bash
+chmod -R go-w ~/.cache/palmimo/models/nltk_data
+```
+
 オフラインのマシンでは、ネットワークに接続されたマシンで音声を取得してディレクトリ全体をコピーするか、次のように明示的に事前取得してください。
 
 ```bash

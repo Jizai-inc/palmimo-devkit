@@ -72,6 +72,15 @@ uv run python -m nltk.downloader \
   averaged_perceptron_tagger averaged_perceptron_tagger_eng cmudict
 ```
 
+NLTK will not read data from a directory another account can write to. The
+downloader and a copy both create directories with the umask, so under umask
+`002` they come out group-writable. After copying, make the directory private
+to its owner on the robot:
+
+```bash
+chmod -R go-w ~/.cache/palmimo/models/nltk_data
+```
+
 For an offline machine, fetch a voice on a networked one and copy its whole
 directory across, or pre-fetch it explicitly:
 
