@@ -182,3 +182,21 @@ def test_asset_translations_follow_validated_declarations(app: Path, key: str) -
         assert load_manifest(path).translations["ja"] == messages
         catalog = build_catalog("examples-v0.2.0", "a" * 40, root=app.parents[1])
         assert catalog["apps"][0]["translations"]["ja"] == messages
+
+
+def test_catalog_keeps_listing_and_asset_translations_in_one_locale(app: Path) -> None:
+    path = app / "palmimo.toml"
+    path.write_text(BASE.format(schema=2) + 'tags = ["Dance"]\nthumbnail = "cover.png"\n' + ASSET + PARAM)
+    messages = {
+        "tags. ＤＡＮＣＥ ": "Translated app tag",
+        "assets.welcome": "Translated asset",
+        "assets.welcome.params.eye_color": "Translated slot",
+    }
+    path.with_name("palmimo.toml.i18n.json").write_text(json.dumps({"schema": 1, "translations": {"ja": messages}}))
+
+    catalog = build_catalog("examples-v0.2.0", "a" * 40, root=app.parents[1])
+    assert catalog["apps"][0]["translations"]["ja"] == {
+        "tags.dance": "Translated app tag",
+        "assets.welcome": "Translated asset",
+        "assets.welcome.params.eye_color": "Translated slot",
+    }

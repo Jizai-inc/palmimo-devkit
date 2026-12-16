@@ -184,6 +184,13 @@ class Tool(BaseModel):
     _display_asset_ids: ClassVar[tuple[str, ...] | None] = None
     _display_asset_names: ClassVar[dict[str, str]] = {}
 
+    #: Whether this tool's ``execute()`` commands the servos (legs or neck).
+    #: ``False`` by default. :meth:`~palmimo_sdk.agent.toolset.AgentToolSet.call`
+    #: appends ``(no servo bus connected; nothing moved)`` to the result of a
+    #: tool marked ``True`` when the robot has no servo bus, so ``execute()``
+    #: itself never has to check for one.
+    drives_servos: ClassVar[bool] = False
+
     def execute(self, robot: PalmimoLike) -> ToolResult:
         raise NotImplementedError
 
@@ -281,14 +288,6 @@ def _ran(verb: str, seconds: float) -> ToolResult:
     return ToolResult(text=f"{verb} for {seconds}s")
 
 
-_NO_SERVO_NOTE = "no servo bus connected; nothing moved"
-
-
-def _servo_observation(robot: PalmimoLike, text: str) -> ToolResult:
-    """*text*, noting that nothing moved when the robot has no servo bus."""
-    return ToolResult(text=text if robot.is_connected else f"{text} ({_NO_SERVO_NOTE})")
-
-
 # ======================================================================
 # EXPRESSIVE MIXIN (talk / show a face while moving)
 # ======================================================================
@@ -337,6 +336,8 @@ class Expressive(Tool):
        ``handle.error`` in the result text. A speech failure never marks the
        whole call ``is_error`` -- only the action's own outcome does.
     """
+
+    drives_servos: ClassVar[bool] = True
 
     face: str | None = Field(
         default=None,
@@ -429,8 +430,6 @@ class Expressive(Tool):
             say_note = self._finish_say(handle)
         if say_note is not None:
             notes.append(say_note)
-        if not robot.is_connected:
-            notes.append(_NO_SERVO_NOTE)
         if not notes:
             return result
         return ToolResult(text=f"{result.text} ({'; '.join(notes)})", images=result.images, is_error=result.is_error)
@@ -726,10 +725,11 @@ class SleepTool(Tool):
     # barge-in's cancel() as "handled" while the sleep glide finishes on its
     # own, silently swallowing the interrupt instead of surfacing it.
     long_running: ClassVar[bool] = False
+    drives_servos: ClassVar[bool] = True
 
     def execute(self, robot: PalmimoLike) -> ToolResult:
         robot.sleep()
-        return _servo_observation(robot, "went to sleep")
+        return ToolResult(text="went to sleep")
 
 
 class WakeTool(Tool):
@@ -742,10 +742,11 @@ class WakeTool(Tool):
     # time.sleep() glide, so there is no MotionCancelled for long_running=True
     # to ever race against.
     long_running: ClassVar[bool] = False
+    drives_servos: ClassVar[bool] = True
 
     def execute(self, robot: PalmimoLike) -> ToolResult:
         robot.wake()
-        return _servo_observation(robot, "woke up")
+        return ToolResult(text="woke up")
 
 
 # ======================================================================
@@ -788,8 +789,8 @@ class LookTool(Expressive):
 
     name: ClassVar[str] = "look"
     # Sign semantics follow the hardware-verified facade contract (2026-07):
-    # positive pitch tips the chin DOWN; the yaw sign-to-direction mapping is
-    # not yet verified on hardware, so the description makes no direction claim.
+    # positive pitch tips the chin DOWN (2026-07); positive yaw turns the head to the
+    # robot's own right (2026-11).
     description: ClassVar[str] = (
         "Aim the head/gaze in a direction. Use to look toward a person, object, or direction "
         "without moving the body. Positive pitch tips the chin down (looks down); the chin-up "
@@ -817,7 +818,7 @@ class LookTool(Expressive):
         default=0.0,
         ge=-_LOOK_YAW_MAX_DEG,
         le=_LOOK_YAW_MAX_DEG,
-        description="Horizontal look angle in degrees.",
+        description="Horizontal look angle in degrees. Positive = the robot's own right, negative = its left.",
     )
 
     def _act(self, robot: PalmimoLike) -> ToolResult:
@@ -1105,6 +1106,7 @@ class StopTool(Tool):
     # in-flight action, so there is nothing meaningful left to cancel it
     # with.
     long_running: ClassVar[bool] = False
+    drives_servos: ClassVar[bool] = True
 
     def execute(self, robot: PalmimoLike) -> ToolResult:
         robot.stop()
@@ -1113,4 +1115,4 @@ class StopTool(Tool):
         # here streams the recentering. No try/finally needed -- the motion
         # is already IDLE, so there's nothing left to stop on an exception.
         robot.run(seconds=_NECK_SETTLE_SECONDS)
-        return _servo_observation(robot, "stopped and recentered gaze")
+        return ToolResult(text="stopped and recentered gaze")
