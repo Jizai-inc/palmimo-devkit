@@ -9,7 +9,7 @@ dependencies = [
     # Pinned to the 0.1 line of the released PyPI package: this example is a
     # standalone uv project (like a third-party Palmimo app), not a workspace
     # member, so it resolves the SDK from PyPI rather than from ../../../packages.
-    "palmimo-sdk[voice,speech,hardware,agent]>=0.1.3,<0.2",
+    "palmimo-sdk[voice,speech,hardware,agent]>=0.1.6,<0.2",
     "numpy>=1.24",
     "onnxruntime>=1.17",
     "openai>=1.40",
@@ -55,16 +55,6 @@ source = ["palmimo_wakeword_agent"]
 [tool.coverage.report]
 # A ratchet, like the root workspace's COVERAGE_FLOOR. Raise it when the real number rises.
 fail_under = 85
-
-[tool.uv]
-# g2p-en declares a dependency on `distance` but never imports it (verified by
-# grepping the installed package); `distance` is GPL-2.0, so override g2p-en's
-# metadata to drop the unused declaration rather than carry a GPL package in
-# the lockfile.
-[[tool.uv.dependency-metadata]]
-name = "g2p-en"
-version = "2.1.0"
-requires-dist = ["inflect", "nltk", "numpy"]
 
 [tool.ruff]
 line-length = 120

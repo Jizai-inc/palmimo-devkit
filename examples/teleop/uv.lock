@@ -688,14 +688,14 @@ wheels = [
 
 [[package]]
 name = "palmimo-sdk"
-version = "0.1.3"
+version = "0.1.6"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "pyserial" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/4b/cc/ef27f521a282bbdc458f6f90ea0c816c2f7067c71773fd341f92c0732434/palmimo_sdk-0.1.3.tar.gz", hash = "sha256:8e77b23a2ac7265d5df05f4d55b916c2be49dc5d55724e863afd1206ccfdcdb7", size = 394825, upload-time = "2026-10-01T06:07:30.97Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/27/46/c9409afefa2e2b12cb1fbfe01ae934c92f49958c2b868b8bc8c61a6c546a/palmimo_sdk-0.1.6.tar.gz", hash = "sha256:9449973eff299b5c24ade0d2caad258a43de86e3a91d2c384dccfd3da3126254", size = 462724, upload-time = "2026-12-14T05:20:07.708Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/c8/c2/936cbcb4d43e1f7d73553109b952410cfa1823c9fbee912b166d7c5cdd32/palmimo_sdk-0.1.3-py3-none-any.whl", hash = "sha256:76a367e390d75792b2509e0ff3b8c4f5af1105d8957106a3bac7830a72703908", size = 255469, upload-time = "2026-10-01T06:07:29.408Z" },
+    { url = "https://files.pythonhosted.org/packages/a0/7f/ddb5d5c3c8b8f0a7eb7914d5a1f68782fcf029c1c566c44da4611052b782/palmimo_sdk-0.1.6-py3-none-any.whl", hash = "sha256:dfe28cce4452edfc78b079400acaee52e640c97e54140ec3000dbd40651b381b", size = 295790, upload-time = "2026-12-14T05:20:06.19Z" },
 ]
 
 [package.optional-dependencies]
@@ -733,7 +733,7 @@ dev = [
 [package.metadata]
 requires-dist = [
     { name = "fastapi", specifier = ">=0.110" },
-    { name = "palmimo-sdk", extras = ["face", "hardware", "vision"], specifier = ">=0.1.3,<0.2" },
+    { name = "palmimo-sdk", extras = ["face", "hardware", "vision"], specifier = ">=0.1.6,<0.2" },
     { name = "typer", specifier = ">=0.12" },
     { name = "uvicorn", extras = ["standard"], specifier = ">=0.29" },
 ]
