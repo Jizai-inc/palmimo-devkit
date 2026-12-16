@@ -146,9 +146,9 @@ and the agent degrades gracefully: it prints a one-line warning ("servo bus
 not available -- motions run compute-only (...)") and continues with no
 driver attached, exactly like a missing `piper` degrades TTS.
 
-Spoken replies additionally need the `piper` CLI on `PATH` (installed via the
+Spoken replies additionally need piper-plus (installed via the
 `palmimo-sdk[speech]` extra, part of this project's dependencies) and a voice
-model available to piper-plus for the configured language (see
+model available to it for the configured language (see
 [First-Time Setup for Voice Output](../../../doc/guides/installation.md#first-time-setup-for-voice-output)).
 At startup, `build_runtime()` probes piper via
 `Speaker.open()` before doing anything else; if piper is missing or fails the
