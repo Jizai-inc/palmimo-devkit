@@ -100,8 +100,16 @@ Data flow: `robot.forward()` -> `robot.step()` -> MotionEngine computes -> retur
   speaks or returns (CLI output including argparse help and usage, LLM-facing
   tool descriptions), in a fenced Markdown sample, or in a runtime text file
   listed in `RUNTIME_TEXT_FILES` (a system prompt an app ships) is outside its
-  scope — what language the product itself speaks is a separate decision. Text read while diagnosing the robot is
-  explanation, whichever kind of literal it lives in.
+  scope. Text read while diagnosing the robot is explanation, whichever kind
+  of literal it lives in.
+- What the product says is chosen by who reads it. Text a person reads to
+  operate the software — CLI output, argparse help and usage, error messages —
+  is English. What the robot says, and the prompts that shape it, are in the
+  language the app is built to speak: `examples/agents/companion` speaks
+  Japanese. A Portal-facing manifest is translated through its i18n file (see
+  `doc/reference/app-manifest.md`), not by changing the app's own text. The
+  ratchet does not enforce the CLI half, because a printed string and a line
+  the robot speaks cannot be told apart by rule; review does.
 - Adding a file format this tree has never carried (a `Dockerfile`, a
   `pytest.ini`, a `.mp4` asset) fails the ratchet until it is classified: give
   the format a check, list a binary suffix, or record why the file carries no

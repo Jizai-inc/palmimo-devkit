@@ -264,6 +264,8 @@ class RealtimeSession:
 
     async def _watch_stop(self) -> None:
         await self._stop.wait()
+        # Silence first: cancelling the services and settling tool work can take seconds.
+        self._playback.interrupt()
         raise _Stop
 
     async def run(self, seconds: float | None = None) -> None:
@@ -317,6 +319,9 @@ class RealtimeSession:
         wake-before-park step itself is :func:`_wake_and_disconnect`, shared
         with ``_run``'s own outer ``finally`` -- see its docstring.
         """
+        if self._stop.is_set():
+            # A service can hand playback one more chunk between the stop and its own cancellation.
+            self._playback.interrupt()
         await self._bridge.settle(_SETTLE_TIMEOUT_S)
         if self._reflexes is not None:
             await self._reflexes.settle(_SETTLE_TIMEOUT_S)
@@ -374,7 +379,7 @@ async def _run(args: argparse.Namespace) -> int:
             playback = Playback(pitch, device=resolve_alsa_device(settings.speaker_device, kind="playback"))
             pacer = IdlePacer()
             bridge = ToolBridge(client, toolset, sleeping, log)
-            barge_in = BargeIn(playback, bridge, pacer)
+            barge_in = BargeIn(playback, bridge, pacer, sleeping, log)
             router = EventRouter(client, playback, barge_in, bridge, pacer, sleeping, usage, log)
             idle = IdleTicker(client, pacer, sleeping, idle_prompt, idle_tools, log)
             frames_service = FramePusher(client, frame, pacer, sleeping, args.frame_seconds, log)

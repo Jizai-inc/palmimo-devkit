@@ -9,6 +9,8 @@ loading remains intercepted. First-run downloads are driven through a fake
 and the resulting on-disk layout are real while the network is not.
 """
 
+import os
+import stat
 from pathlib import Path
 from typing import Any
 from zipfile import ZipFile
@@ -39,7 +41,7 @@ NLTK_RESOURCE_FILES = {
 
 def _touch_voice_model(data_dir: Path, name: str) -> None:
     """Create dummy files satisfying piper's standard voice-file naming
-    convention, so ``piper.download.find_voice`` resolves ``name`` locally
+    convention, so ``piper_plus.download.find_voice`` resolves ``name`` locally
     without any network access or real model content."""
     data_dir.mkdir(parents=True, exist_ok=True)
     (data_dir / f"{name}.onnx").write_bytes(b"")
@@ -149,33 +151,33 @@ def test_failure_hint_points_to_nltk_downloader_when_nltk_data_missing() -> None
 
 def test_failure_hint_points_to_download_model_when_voice_not_found() -> None:
     engine = PiperEngine(model_en="a_model")
-    hint = engine.failure_hint("piper.download.VoiceNotFoundError: a_model", "en")
-    assert "uv run piper --download-model a_model" in hint
+    hint = engine.failure_hint("piper_plus.download.VoiceNotFoundError: a_model", "en")
+    assert "uv run piper-plus --download-model a_model" in hint
 
 
 def test_failure_hint_download_dir_is_the_voices_own_directory() -> None:
     engine = PiperEngine(model_en="a_model", data_dir="/models")
-    hint = engine.failure_hint("piper.download.VoiceNotFoundError: a_model", "en")
+    hint = engine.failure_hint("piper_plus.download.VoiceNotFoundError: a_model", "en")
     assert f"--download-dir {Path('/models') / 'a_model'}" in hint
 
 
 def test_failure_hint_download_dir_is_the_shared_cache_when_data_dir_unset() -> None:
     engine = PiperEngine(model_en="a_model")
-    hint = engine.failure_hint("piper.download.VoiceNotFoundError: a_model", "en")
+    hint = engine.failure_hint("piper_plus.download.VoiceNotFoundError: a_model", "en")
     assert f"--download-dir {default_model_dir() / 'piper' / 'a_model'}" in hint
 
 
 def test_failure_hint_uses_the_model_for_the_failing_lang() -> None:
     engine = PiperEngine(model_en="en_model", model_ja="ja_model")
-    hint = engine.failure_hint("piper.download.VoiceNotFoundError: ja_model", "ja")
-    assert "uv run piper --download-model ja_model" in hint
+    hint = engine.failure_hint("piper_plus.download.VoiceNotFoundError: ja_model", "ja")
+    assert "uv run piper-plus --download-model ja_model" in hint
 
 
 def test_probe_failure_hint_helper_matches_engine_behavior() -> None:
     """The module-level helper PiperEngine.failure_hint delegates to."""
     assert _probe_failure_hint("some other error", "a_model", None) == ""
-    assert "uv run piper --download-model a_model" in _probe_failure_hint(
-        "piper.download.VoiceNotFoundError: a_model", "a_model", None
+    assert "uv run piper-plus --download-model a_model" in _probe_failure_hint(
+        "piper_plus.download.VoiceNotFoundError: a_model", "a_model", None
     )
 
 
@@ -367,6 +369,52 @@ def test_preflight_reports_an_incomplete_unpacked_nltk_directory_without_downloa
     assert downloads.calls == []
 
 
+def _group_writable_nltk_cache(cache_home: Path, downloads: _FakeDownloads) -> Path:
+    """Fill the SDK's NLTK cache with every archive, its directories left group-writable
+    the way a umask of 002 creates them, and return the cache directory."""
+    nltk_data = cache_home / "palmimo" / "models" / "nltk_data"
+    for archive in ("taggers/averaged_perceptron_tagger", "taggers/averaged_perceptron_tagger_eng", "corpora/cmudict"):
+        downloads("", nltk_data / f"{archive}.zip")
+    downloads.calls.clear()
+    for directory in (nltk_data, nltk_data / "taggers", nltk_data / "corpora"):
+        directory.chmod(0o775)
+    return nltk_data
+
+
+@pytest.mark.skipif(os.name != "posix", reason="NLTK refuses group-writable data only on POSIX")
+def test_preflight_downloads_again_an_nltk_cache_another_account_can_write(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, downloads: _FakeDownloads, isolated_nltk_paths: None
+) -> None:
+    import nltk
+
+    cache_home = tmp_path / "cache"
+    monkeypatch.setenv("XDG_CACHE_HOME", str(cache_home))
+    nltk_data = _group_writable_nltk_cache(cache_home, downloads)
+    _touch_multilingual_voice(tmp_path / "en_X", "en_X")
+
+    PiperEngine(model_en="en_X", data_dir=str(tmp_path)).preflight("en")
+
+    assert len(downloads.calls) == len(NLTK_RESOURCE_FILES)
+    assert stat.S_IMODE(nltk_data.stat().st_mode) & (stat.S_IWGRP | stat.S_IWOTH) == 0
+    assert nltk.data.find("taggers/averaged_perceptron_tagger/")
+
+
+@pytest.mark.skipif(os.name != "posix", reason="NLTK refuses group-writable data only on POSIX")
+def test_preflight_with_fetch_false_refuses_an_nltk_cache_another_account_can_write(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, downloads: _FakeDownloads, isolated_nltk_paths: None
+) -> None:
+    cache_home = tmp_path / "cache"
+    monkeypatch.setenv("XDG_CACHE_HOME", str(cache_home))
+    nltk_data = _group_writable_nltk_cache(cache_home, downloads)
+    _touch_multilingual_voice(tmp_path / "en_X", "en_X")
+
+    with pytest.raises(RuntimeError, match="writable or owned by another account"):
+        PiperEngine(model_en="en_X", data_dir=str(tmp_path)).preflight("en", fetch=False)
+
+    assert downloads.calls == []
+    assert (nltk_data / "corpora" / "cmudict.zip").is_file()
+
+
 def test_preflight_downloads_the_voice_when_it_is_missing(tmp_path: Path, downloads: _FakeDownloads) -> None:
     engine = PiperEngine(model_ja=CATALOGUE_JA, data_dir=str(tmp_path))
 
@@ -396,7 +444,7 @@ def test_preflight_raises_with_an_offline_hint_when_the_download_fails(
 
     message = str(exc_info.value)
     assert "offline" in message
-    assert f"uv run piper --download-model {CATALOGUE_JA}" in message
+    assert f"uv run piper-plus --download-model {CATALOGUE_JA}" in message
 
 
 def test_preflight_raises_when_the_model_is_not_in_the_catalogue(tmp_path: Path, downloads: _FakeDownloads) -> None:
@@ -408,7 +456,7 @@ def test_preflight_raises_when_the_model_is_not_in_the_catalogue(tmp_path: Path,
         engine.preflight("en")
 
     assert downloads.calls == []
-    assert "uv run piper --download-model not_a_real_model" in str(exc_info.value)
+    assert "uv run piper-plus --download-model not_a_real_model" in str(exc_info.value)
 
 
 def test_ensure_refuses_a_non_https_download_url(
@@ -481,7 +529,7 @@ def test_ensure_refuses_a_repository_name_piper_would_reject(
 ) -> None:
     """`repo` is the one attacker-controllable component of a piper-plus URL,
     and piper-plus validates it before building the same URL."""
-    import piper.download as piper_download
+    import piper_plus.download as piper_download
 
     tampered = dict(piper_download.PIPER_PLUS_VOICES[CATALOGUE_JA])
     tampered["repo"] = "owner/../../evil"
@@ -493,6 +541,63 @@ def test_ensure_refuses_a_repository_name_piper_would_reject(
         ensure_piper_voice(CATALOGUE_JA, data_dir=str(tmp_path))
 
     assert downloads.calls == []
+
+
+def test_ensure_refuses_a_revision_piper_would_reject(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, downloads: _FakeDownloads
+) -> None:
+    import piper_plus.download as piper_download
+
+    tampered = dict(piper_download.PIPER_PLUS_VOICES[CATALOGUE_JA])
+    tampered["revision"] = "../evil"
+    monkeypatch.setattr(
+        piper_download, "PIPER_PLUS_VOICES", {**piper_download.PIPER_PLUS_VOICES, CATALOGUE_JA: tampered}
+    )
+
+    with pytest.raises(RuntimeError, match="unusable revision"):
+        ensure_piper_voice(CATALOGUE_JA, data_dir=str(tmp_path))
+
+    assert downloads.calls == []
+
+
+@pytest.mark.parametrize("file_path", ["../../../evil/repo/resolve/main/x.onnx", "/abs/x.onnx", "a//x.onnx"])
+def test_voice_file_urls_refuse_a_file_path_that_leaves_the_repository(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, file_path: str
+) -> None:
+    import piper_plus.download as piper_download
+
+    from palmimo_sdk.io.tts.piper import _voice_file_urls
+
+    planted = {"source": "piper-plus", "repo": "owner/voice", "files": {file_path: {}}}
+    monkeypatch.setattr(piper_download, "PIPER_PLUS_VOICES", {"planted": planted})
+
+    with pytest.raises(RuntimeError, match="unusable file path"):
+        _voice_file_urls("planted", tmp_path)
+
+
+def test_voice_file_urls_keep_the_catalogue_path_and_pinned_revision(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """piper-plus 2 catalogue files can sit in a subdirectory of their repo
+    and pin a revision; the URL has to carry both, as piper-plus's own does."""
+    import piper_plus.download as piper_download
+
+    from palmimo_sdk.io.tts.piper import _voice_file_urls
+
+    pinned = {
+        "source": "piper-plus",
+        "repo": "owner/voice",
+        "revision": "abc123",
+        "files": {"releases/v1/base.onnx": {}, "releases/v1/base.onnx.json": {}},
+    }
+    monkeypatch.setattr(piper_download, "PIPER_PLUS_VOICES", {"pinned": pinned})
+
+    urls = _voice_file_urls("pinned", tmp_path)
+
+    assert urls == {
+        "base.onnx": "https://huggingface.co/owner/voice/resolve/abc123/releases/v1/base.onnx",
+        "base.onnx.json": "https://huggingface.co/owner/voice/resolve/abc123/releases/v1/base.onnx.json",
+    }
 
 
 def test_preflight_is_a_noop_when_piper_plus_is_not_importable(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -570,7 +675,7 @@ def test_load_voice_never_downloads(tmp_path: Path, downloads: _FakeDownloads) -
 
     assert downloads.calls == []
     assert loader.load_calls == []  # the voice loader must never have been called
-    assert f"uv run piper --download-model {CATALOGUE_JA}" in str(exc_info.value)
+    assert f"uv run piper-plus --download-model {CATALOGUE_JA}" in str(exc_info.value)
 
 
 def test_load_voice_resolves_the_correct_model_for_each_lang(tmp_path: Path) -> None:

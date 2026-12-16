@@ -19,6 +19,8 @@ from __future__ import annotations
 import logging
 import os
 import re
+import shutil
+import stat
 import wave
 from collections.abc import Callable
 from json import JSONDecodeError, load
@@ -26,7 +28,7 @@ from pathlib import Path
 from typing import Any
 from zipfile import BadZipFile
 
-from ...download import default_model_dir, download_atomic
+from ...download import SHARED_WRITE_BITS, default_model_dir, download_atomic
 from .base import TtsEngine, TtsVoice
 
 
@@ -73,6 +75,10 @@ _DOWNLOAD_TIMEOUT_S = 30.0
 #: (its own ``_SAFE_REPO_RE``), restated because it is private to piper.
 _SAFE_REPO = re.compile(r"[a-zA-Z0-9._\-/]+")
 
+#: The characters piper-plus allows in a catalogue voice's pinned HuggingFace
+#: revision, restated for the same reason as :data:`_SAFE_REPO`.
+_SAFE_REVISION = re.compile(r"[a-zA-Z0-9._\-]+")
+
 
 def _voice_root(data_dir: str | None) -> Path:
     """Return the directory holding one subdirectory per piper voice.
@@ -93,9 +99,72 @@ def _nltk_data_dir() -> Path:
 
 
 def _nltk_download_hint() -> str:
-    """Return the manual counterpart of :func:`ensure_nltk_data`."""
+    """Return the manual counterpart of :func:`ensure_nltk_data`.
+
+    The downloader creates directories with the caller's umask, so the
+    command ends by removing the group and other write bits NLTK refuses.
+    """
     packages = " ".join(package for package, _, _, _ in _NLTK_RESOURCES.values())
-    return f"uv run python -m nltk.downloader --download-dir {_nltk_data_dir()} {packages}"
+    cache_dir = _nltk_data_dir()
+    return f"uv run python -m nltk.downloader --download-dir {cache_dir} {packages} && chmod -R go-w {cache_dir}"
+
+
+def _first_entry_others_can_write(root: Path) -> Path | None:
+    """Return the first path at or under *root* that NLTK refuses to trust, or ``None``.
+
+    Mirrors NLTK's own test (3.10.4 and later): an entry owned by an account
+    other than this one or root, or carrying a group or other write bit. The
+    root is judged through a symlink, and a link inside it by its owner only.
+    """
+    if os.name != "posix" or not root.is_dir():
+        return None
+    if not _owned_and_private(root.stat()):
+        return root
+    for current, dirs, files in os.walk(root):
+        for name in dirs + files:
+            path = Path(current) / name
+            try:
+                info = path.lstat()
+            except FileNotFoundError:
+                continue
+            if stat.S_ISLNK(info.st_mode):
+                if info.st_uid not in (os.geteuid(), 0):
+                    return path
+            elif not _owned_and_private(info):
+                return path
+    return None
+
+
+def _owned_and_private(info: os.stat_result) -> bool:
+    """Return whether *info* is owned by this account or root and has no group or other write bit."""
+    return info.st_uid in (os.geteuid(), 0) and not info.st_mode & SHARED_WRITE_BITS
+
+
+def _discard_nltk_cache_others_can_write(cache_dir: Path, *, fetch: bool) -> bool:
+    """Remove the SDK's NLTK cache when another account could have written to it.
+
+    A file changed while its directory was writable keeps the change after a
+    ``chmod``, so the data is fetched again rather than repaired in place.
+
+    Returns:
+        Whether the cache was removed.
+
+    Raises:
+        RuntimeError: The cache is writable by another account and fetching is
+            disabled, or the cache could not be removed.
+    """
+    loose = _first_entry_others_can_write(cache_dir)
+    if loose is None:
+        return False
+    problem = f"NLTK will not read {cache_dir}: {loose} is writable or owned by another account"
+    if not fetch:
+        raise RuntimeError(f"{problem}; remove {cache_dir}, then run: {_nltk_download_hint()}")
+    try:
+        shutil.rmtree(cache_dir)
+    except OSError as exc:
+        raise RuntimeError(f"{problem}, and removing it failed: {exc}; remove {cache_dir} by hand") from exc
+    logger.warning("%s; removed it to download the data again", problem)
+    return True
 
 
 def _nltk_module() -> Any:
@@ -109,14 +178,17 @@ def ensure_nltk_data(*, fetch: bool = True) -> None:
     """Make English phonemization data available in the shared model cache.
 
     Existing NLTK search paths are honored before fetching.  The SDK cache is
-    also added to ``nltk.data.path`` before g2p_en can be imported.
+    also added to ``nltk.data.path`` before g2p_en can be imported.  When a
+    lookup fails and the SDK cache is writable by another account, which NLTK
+    refuses, the cache is removed and every resource is fetched again.
 
     Args:
         fetch: When ``False``, report missing data without downloading it.
 
     Raises:
         RuntimeError: A required resource is absent while fetching is disabled,
-            or it could not be fetched.  The message includes the command for
+            it could not be fetched, or the cache is writable by another account
+            and cannot be fetched again.  The message includes the command for
             preparing the cache on a networked machine.
     """
     nltk = _nltk_module()
@@ -146,6 +218,10 @@ def ensure_nltk_data(*, fetch: bool = True) -> None:
                     f"NLTK resource {package!r} is corrupted at {corrupt_archive}; run: {_nltk_download_hint()}"
                 ) from exc
         except LookupError:
+            if _discard_nltk_cache_others_can_write(cache_dir, fetch=fetch):
+                # Resources found earlier in this loop may have lived in the removed cache.
+                ensure_nltk_data(fetch=fetch)
+                return
             incomplete_dir = _find_nltk_directory(nltk.data.path, directory)
             if incomplete_dir is not None:
                 raise RuntimeError(
@@ -169,6 +245,13 @@ def ensure_nltk_data(*, fetch: bool = True) -> None:
         try:
             nltk.data.find(resource)
         except (BadZipFile, LookupError) as exc:
+            loose = _first_entry_others_can_write(cache_dir)
+            if loose is not None:
+                raise RuntimeError(
+                    f"NLTK resource {package!r} was downloaded to {cache_dir}, but NLTK will not read it: "
+                    f"{loose} is writable or owned by another account; make {cache_dir} owned by this account "
+                    f"and run: chmod -R go-w {cache_dir}"
+                ) from exc
             raise RuntimeError(
                 f"NLTK resource {package!r} was downloaded to {cache_dir}, but NLTK cannot find it; "
                 f"run: {_nltk_download_hint()}"
@@ -239,10 +322,10 @@ def _check_model_name(model: str) -> None:
 
 
 def _download_model_hint(model: str, data_dir: str | None) -> str:
-    """Return the ``uv run piper --download-model`` command that fetches
+    """Return the ``uv run piper-plus --download-model`` command that fetches
     *model* by hand into the directory :func:`_voice_dir` resolves it from —
     the offline / manual counterpart of :func:`ensure_piper_voice`."""
-    return f"uv run piper --download-model {model} --download-dir {_voice_dir(model, data_dir)}"
+    return f"uv run piper-plus --download-model {model} --download-dir {_voice_dir(model, data_dir)}"
 
 
 def _probe_failure_hint(error_text: str, model: str, data_dir: str | None) -> str:
@@ -276,7 +359,7 @@ def _find_piper_find_voice() -> Callable[[str, Any], tuple[Path, Path]] | None:
     preflight" and let the later, real load raise instead.
     """
     try:
-        from piper.download import find_voice
+        from piper_plus.download import find_voice
     except ImportError:
         return None
     return find_voice
@@ -312,10 +395,10 @@ def _voice_file_urls(model: str, download_dir: Path) -> dict[str, str]:
     ``.onnx`` and its ``.json`` config are wanted; the catalogue's other
     entries (``MODEL_CARD``) are not files a voice loads.
 
-    ``repo`` is validated the way piper-plus validates it before building the
-    same URL: ``get_voices`` prefers a ``voices.json`` found in *download_dir*
-    over the ``voices.json`` shipped inside the library, so it is the one
-    component here that a file on disk can dictate. It cannot reach the two
+    ``repo``, ``revision`` and each file path are validated before building
+    the URL: ``get_voices`` prefers a ``voices.json`` found in *download_dir*
+    over the ``voices.json`` shipped inside the library, so they are the
+    components here that a file on disk can dictate. They cannot reach the two
     voices this SDK defaults to — ``get_voices`` merges its hard-coded
     ``PIPER_PLUS_VOICES`` in last, so those entries always win — but it can
     reach any upstream catalogue voice a caller configures.
@@ -335,8 +418,8 @@ def _voice_file_urls(model: str, download_dir: Path) -> dict[str, str]:
         # Deliberately broad, and deliberately around the whole read rather
         # than the parse alone: this is the boundary where a third-party
         # library hands back a structure we do not control (get_voices prefers
-        # a voices.json found in download_dir over its own), and where an
-        # unpinned piper-plus could rename what is imported. A catalogue that
+        # a voices.json found in download_dir over its own), and where a
+        # piper-plus upgrade could rename what is imported. A catalogue that
         # parses but is shaped wrong surfaces as AttributeError or TypeError
         # from any of the field accesses, not just the first, and an upstream
         # rename as ImportError -- none of them a RuntimeError, which is the
@@ -348,7 +431,7 @@ def _voice_file_urls(model: str, download_dir: Path) -> dict[str, str]:
 def _read_voice_file_urls(model: str, download_dir: Path) -> dict[str, str]:
     """The body of :func:`_voice_file_urls`, split out so every field access
     on the catalogue sits inside that function's guard."""
-    from piper.download import PIPER_PLUS_URL_FORMAT, URL_FORMAT, get_voices
+    from piper_plus.download import PIPER_PLUS_URL_FORMAT, URL_FORMAT, get_voices
 
     voice_info = get_voices(download_dir).get(model)
     if voice_info is None:
@@ -362,7 +445,17 @@ def _read_voice_file_urls(model: str, download_dir: Path) -> dict[str, str]:
             repo = voice_info.get("repo", "")
             if not isinstance(repo, str) or not _SAFE_REPO.fullmatch(repo) or ".." in repo:
                 raise RuntimeError(f"piper-plus's catalogue gives {model!r} an unusable repository: {repo!r}")
-            urls[name] = PIPER_PLUS_URL_FORMAT.format(repo=repo, file=name)
+            revision = voice_info.get("revision", "main")
+            if not isinstance(revision, str) or not _SAFE_REVISION.fullmatch(revision) or ".." in revision:
+                raise RuntimeError(f"piper-plus's catalogue gives {model!r} an unusable revision: {revision!r}")
+            if (
+                not isinstance(file_path, str)
+                or not _SAFE_REPO.fullmatch(file_path)
+                or any(part in ("", ".", "..") for part in file_path.split("/"))
+            ):
+                raise RuntimeError(f"piper-plus's catalogue gives {model!r} an unusable file path: {file_path!r}")
+            url = PIPER_PLUS_URL_FORMAT.format(repo=repo, file=file_path)
+            urls[name] = url.replace("/resolve/main/", f"/resolve/{revision}/")
         else:
             urls[name] = URL_FORMAT.format(file=file_path)
     return urls
@@ -458,7 +551,7 @@ def _default_voice_loader(onnx_path: Path, config_path: Path) -> Any:
     (ONNX Runtime session creation + warmup) that :meth:`PiperEngine.load_voice`
     pays once per language, not once per utterance.
     """
-    from piper import PiperVoice  # lazy: keeps `import palmimo_sdk` dependency-free
+    from piper_plus import PiperVoice  # lazy: keeps `import palmimo_sdk` dependency-free
 
     return PiperVoice.load(onnx_path, config_path)
 
