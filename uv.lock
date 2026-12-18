@@ -1003,7 +1003,7 @@ dev = [
 
 [[package]]
 name = "palmimo-sdk"
-version = "0.1.6"
+version = "0.2.0"
 source = { editable = "packages/palmimo_sdk" }
 dependencies = [
     { name = "pyserial" },
