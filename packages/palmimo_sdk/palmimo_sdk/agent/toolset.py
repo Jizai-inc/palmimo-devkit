@@ -120,6 +120,8 @@ TOOL_MODELS: dict[str, type[Tool]] = {
         StopTool,
     )
 }
+# Deprecated display tools, left out of the defaults; include= and exclude= still accept them.
+OPT_IN_TOOL_MODELS: dict[str, type[Tool]] = {cls.name: cls for cls in (SetFaceTool, ShowEmojiTool)}
 # Palmimo.play_keyframes() is deliberately not a tool: a track is joint angles
 # that are only safe from a pose the author checked in the air, and an LLM
 # composing angles would skip that check.
@@ -175,7 +177,7 @@ class AgentToolSet:
         self._cancel_requested = False
         if include is not None:
             include_set = set(include)
-            self._tools.update({cls.name: cls for cls in (SetFaceTool, ShowEmojiTool) if cls.name in include_set})
+            self._tools.update({name: cls for name, cls in OPT_IN_TOOL_MODELS.items() if name in include_set})
             unknown = include_set - self._tools.keys()
             if unknown:
                 raise ValueError(
@@ -184,7 +186,7 @@ class AgentToolSet:
             self._tools = {name: cls for name, cls in self._tools.items() if name in include_set}
         if exclude is not None:
             exclude_set = set(exclude)
-            unknown = exclude_set - (TOOL_MODELS.keys() | {"set_face", "show_emoji"})
+            unknown = exclude_set - (TOOL_MODELS.keys() | OPT_IN_TOOL_MODELS.keys())
             if unknown:
                 raise ValueError(
                     f"Unknown tool name(s) in exclude=: {sorted(unknown)}. Available: {sorted(TOOL_MODELS)}"

@@ -1742,7 +1742,8 @@ importable type alias, while motion `face` arguments accept `str | None`.
 
 `set_face` and `show_emoji` are absent from the default toolset. They are
 available through explicit `AgentToolSet(..., include=["set_face", "show_emoji"])`
-or custom registration. The default MCP tools are unchanged.
+or custom registration. The MCP server uses the same defaults, and its `--include`
+and `--exclude` accept the two names as well.
 
 Deprecated entry points follow [Display names](#display-names), including app-first
 lookup and optional alias fallback. `set_face(name)` has the same playback and
