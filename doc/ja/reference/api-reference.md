@@ -931,7 +931,7 @@ except PortDetectionError as e:
 | モーションの `face` 引数に渡す旧別名 | 目録の `name` または ID 全体 |
 | `display.list_expressions()` | `display.catalog()` |
 
-`set_face` と `show_emoji` は既定のツール一覧には含みません。`AgentToolSet(..., include=["set_face", "show_emoji"])` の明示指定か、独自の登録で使えます。MCP の既定のツールは変わりません。
+`set_face` と `show_emoji` は既定のツール一覧には含みません。`AgentToolSet(..., include=["set_face", "show_emoji"])` の明示指定か、独自の登録で使えます。MCP サーバーの既定も同じで、`--include` と `--exclude` にもこの 2 つの名前を指定できます。
 
 非推奨の入口も、自アプリ優先の検索と旧別名の扱いを含めて[表示名](#表示名)に従います。`set_face(name)` は `play_asset(id=name)` と、`show_emoji(name, seconds)` は `play_asset(id=name, hold_ms=seconds*1000)` と同じ再生・エラー結果です。旧ツールだけが別名を受け付け、`params` 引数を持ちません。`hold_ms=0` は次のコマンドまで保持し、正の値はそのミリ秒後に待機画面へ戻します。
 

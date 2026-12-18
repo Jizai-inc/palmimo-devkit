@@ -86,7 +86,7 @@ from palmimo_sdk import (
 )
 from palmimo_sdk._signals import signals_ignored
 from palmimo_sdk.agent import AgentToolSet
-from palmimo_sdk.agent.toolset import TOOL_MODELS
+from palmimo_sdk.agent.toolset import OPT_IN_TOOL_MODELS, TOOL_MODELS
 from palmimo_sdk.reservation import ReservationError
 
 from .server import TOOL_CALL_LOG_DETAILS, build_mcp_server
@@ -243,7 +243,7 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 
 
 def _validate_tool_names(parser: argparse.ArgumentParser, flag: str, names: list[str] | None) -> None:
-    """Fail fast via ``parser.error()`` when *names* contains a name not in :data:`TOOL_MODELS`.
+    """Fail fast via ``parser.error()`` for a name in neither :data:`TOOL_MODELS` nor :data:`OPT_IN_TOOL_MODELS`.
 
     Mirrors :class:`~palmimo_sdk.agent.toolset.AgentToolSet`'s own
     include=/exclude= validation message shape, but runs before any
@@ -254,7 +254,7 @@ def _validate_tool_names(parser: argparse.ArgumentParser, flag: str, names: list
     """
     if names is None:
         return
-    unknown = set(names) - TOOL_MODELS.keys()
+    unknown = set(names) - (TOOL_MODELS.keys() | OPT_IN_TOOL_MODELS.keys())
     if unknown:
         parser.error(f"Unknown tool name(s) in {flag}: {sorted(unknown)}. Available: {sorted(TOOL_MODELS)}")
 

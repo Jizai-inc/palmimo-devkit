@@ -512,6 +512,15 @@ def test_main_exclude_typo_exits_before_probing_any_peripheral(monkeypatch: pyte
     assert calls == {"servo": [], "display": [], "speaker": [], "camera": []}
 
 
+@pytest.mark.parametrize("flag", ["--include", "--exclude"])
+@pytest.mark.parametrize("name", ["set_face", "show_emoji"])
+def test_main_accepts_opt_in_display_tool_names(monkeypatch: pytest.MonkeyPatch, flag: str, name: str) -> None:
+    _patch_all_peripheral_builders(monkeypatch)
+    monkeypatch.setattr(mcp_main.anyio, "run", lambda func, *args: None)
+
+    mcp_main.main([flag, name])
+
+
 def test_main_no_display_no_speaker_no_camera_flags_skip_their_probes(monkeypatch: pytest.MonkeyPatch) -> None:
     calls = _patch_all_peripheral_builders(monkeypatch)
     monkeypatch.setattr(mcp_main.anyio, "run", lambda func, *args: None)
