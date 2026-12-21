@@ -1,10 +1,11 @@
-"""Validate optional display translations alongside a schema-1 app manifest."""
+"""Validate optional display translations alongside an app manifest."""
 
 from __future__ import annotations
 
 import json
 import re
 import unicodedata
+from collections.abc import Mapping
 from pathlib import Path
 
 
@@ -31,7 +32,12 @@ def tag_key(value: str) -> str:
 
 
 def load_translations(
-    path: Path, env: set[str], params: set[str], tags: tuple[str, ...] = ()
+    path: Path,
+    env: set[str],
+    params: set[str],
+    *,
+    tags: tuple[str, ...] = (),
+    assets: Mapping[str, Mapping[str, str]] | None = None,
 ) -> dict[str, dict[str, str]]:
     """Reject invalid author input; older hosts ignore the companion file entirely."""
     companion = path.with_name(f"{path.name}.i18n.json")
@@ -56,6 +62,10 @@ def load_translations(
         raise ValueError("translations must contain 1-32 locales")
     keys = {"description"} | {f"env.{name}" for name in env} | {f"params.{name}" for name in params}
     keys |= {f"tags.{tag_key(tag)}" for tag in tags}
+    for name, slots in (assets or {}).items():
+        keys.add(f"assets.{name}")
+        keys.update(f"assets.{name}.params.{sid}" for sid in slots)
+
     result: dict[str, dict[str, str]] = {}
     for locale, messages in translations.items():
         if not LOCALE_RE.fullmatch(locale) or not isinstance(messages, dict):
