@@ -143,7 +143,7 @@ _NECK_UNHOOK_TIMEOUT_S = 3.0  # longest push before the lift starts
 _NECK_LIFT_S = 1.6
 _NECK_LIFT_HOLD_S = 0.2  # least time held at the target
 _NECK_LIFT_TIMEOUT_S = 2.0  # longest hold at the target while neck_pitch1 catches up
-_NECK_STALL_S = 1.0  # longer than the servo's lag under the head, so a trailing joint is not a stalled one
+_NECK_STALL_S = 1.5  # longer than the servo's lag under the head plus the ramp's slow start
 _NECK_STALL_TICKS = 5  # least progress toward the goal within _NECK_STALL_S that counts as moving
 _NECK_UNHOOK_GUARD_FRAMES = 6  # frames between hardware-error reads (~10 Hz at 60 fps)
 
@@ -1236,7 +1236,7 @@ class Palmimo:
         1. Push ``neck_pitch2`` forward, ``neck_pitch1`` held, until it reads
            ``_NECK_UNHOOK_CLEAR`` ticks past its start (the shade is then off
            the edge), stalls, or ``_NECK_UNHOOK_TIMEOUT_S`` passes. A free head
-           may stall it short of that, which is no fault.
+           may stall it short of that, which is no fault; one that never moves is caught.
         2. Glide the neck from where the push left it to its targets, then hold
            until ``neck_pitch1`` reads within ``_NECK_UNHOOK_MIN_DROOP`` of its target.
 
@@ -1246,7 +1246,7 @@ class Palmimo:
 
         Raises:
             WakeAbortedError: A neck servo latched a new hardware error,
-                ``neck_pitch1`` stalled short of its target during the lift, or
+                ``neck_pitch2`` did not move during the push, ``neck_pitch1`` stalled short of its target during the lift, or
                 it was still short of it ``_NECK_LIFT_TIMEOUT_S`` into the hold.
         """
         watch = _NeckLatchWatch(driver)
@@ -1283,6 +1283,16 @@ class Palmimo:
                 break
             if push.stalled(at):
                 break
+        if at is not None and at - start["neck_pitch2"] <= _NECK_STALL_TICKS:
+            self._abort_unhook(
+                driver,
+                last,
+                WakeAbortedError(
+                    f"wake() stopped lifting the head: neck_pitch2 did not move from {at}"
+                    " while pushing the head off the torso plate, so the head is caught."
+                    " Free it by hand, then retry."
+                ),
+            )
         # Lift from where neck_pitch2 got to, so a goal it could not reach stops straining it.
         if at is not None:
             unhooked["neck_pitch2"] = at

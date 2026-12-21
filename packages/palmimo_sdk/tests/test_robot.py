@@ -1094,20 +1094,22 @@ def test_wake_lifts_a_free_head_the_push_cannot_raise_to_the_clear_mark(monkeypa
 
 
 @pytest.mark.parametrize(
-    "follows",
-    [(), ("neck_pitch2", "neck_yaw")],
+    ("follows", "stuck"),
+    [((), "neck_pitch2 did not move from 2200"), (("neck_pitch2", "neck_yaw"), "neck_pitch1 stopped at 2400")],
     ids=["cannot_push_forward", "cannot_lift"],
 )
 def test_wake_relieves_the_goals_and_raises_when_the_head_stays_caught(
-    monkeypatch: pytest.MonkeyPatch, follows: tuple[str, ...]
+    monkeypatch: pytest.MonkeyPatch, follows: tuple[str, ...], stuck: str
 ) -> None:
     monkeypatch.setattr(time, "sleep", lambda s: None)
     driver = _DroopedNeckDriver(dict(_WEDGED_NECK), follows=follows)
     robot = Palmimo(driver=cast(ServoDriver, driver))
-    with pytest.raises(WakeAbortedError, match="neck_pitch1 stopped at 2400") as excinfo:
+    with pytest.raises(WakeAbortedError, match=stuck) as excinfo:
         robot.wake(duration=0.1)
     assert excinfo.value.latched == {}
     assert driver.writes[-1] == driver.read_positions()
+    if not follows:
+        assert all(w["neck_pitch1"] == 2400 for w in driver.writes)
     assert all(w["leg_1_pitch1"] == 1800 for w in driver.writes)
 
 
