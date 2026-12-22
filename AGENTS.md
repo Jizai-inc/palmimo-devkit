@@ -1,7 +1,8 @@
 # AGENTS.md — Palmimo DevKit software
 
-> User-facing layer of this uv workspace: the `palmimo_sdk` core
-> (motion engine, public API, servo I/O) and the agent apps.
+> This uv workspace contains the `palmimo_sdk` core, including the motion
+> engine, public API, servo I/O, agent tools, and MCP server. Official apps
+> live in [palmimo-apps](https://github.com/Jizai-inc/palmimo-apps).
 
 **A procedure has one home** — see [Documentation](#documentation) for which page
 that is. This file holds the Python development rules agents need on every task
@@ -38,11 +39,6 @@ packages/
     io/camera.py, io/display.py, io/microphone.py, io/speaker.py
                                -> peripheral backends the Palmimo facade owns
     tests/                     -> engine / robot / driver / kinematics tests
-examples/
-  agents/
-    wakeword/                    -> Wake-word voice agent example (Silero VAD + Whisper STT + LLM tool-calling)
-    companion/                   -> Always-on companion agent example (idle loop + speech/vision-driven responses, LLM tool-calling)
-    openclaw/                    -> Connection kit for driving Palmimo from OpenClaw (self-hosted AI assistant) over the MCP server
 scripts/                       -> Supported user diagnostics
 tests/                         -> Tests owned by the tree, not by one package
   contracts/                   -> Doc placement, naming, and comment-language ratchets
@@ -69,7 +65,7 @@ Data flow: `robot.forward()` -> `robot.step()` -> MotionEngine computes -> retur
 
 - SPDX headers (`# SPDX-License-Identifier: Apache-2.0`) apply only to
   `palmimo_sdk` package code (`packages/palmimo_sdk/palmimo_sdk/`, excluding
-  its own `tests/`) — never to examples, tests, or scripts. Enforced by
+  its own `tests/`) — never to tests or scripts. Enforced by
   [tests/contracts/test_license_headers.py](tests/contracts/test_license_headers.py).
 - Type hints on ALL function signatures
 - Google-style docstrings
@@ -99,15 +95,14 @@ Data flow: `robot.forward()` -> `robot.step()` -> MotionEngine computes -> retur
 - The ratchet checks explanation, not output. Japanese in a string the product
   speaks or returns (CLI output including argparse help and usage, LLM-facing
   tool descriptions), in a fenced Markdown sample, or in a runtime text file
-  listed in `RUNTIME_TEXT_FILES` (a system prompt an app ships) is outside its
+  listed in `RUNTIME_TEXT_FILES` is outside its
   scope. Text read while diagnosing the robot is explanation, whichever kind
   of literal it lives in.
 - What the product says is chosen by who reads it. Text a person reads to
   operate the software — CLI output, argparse help and usage, error messages —
   is English. What the robot says, and the prompts that shape it, are in the
-  language the app is built to speak: `examples/agents/companion` speaks
-  Japanese. A Portal-facing manifest is translated through its i18n file (see
-  `doc/reference/app-manifest.md`), not by changing the app's own text. The
+  language the app is built to speak. A Portal-facing manifest uses an i18n
+  file for display translations (see `doc/reference/app-manifest.md`). The
   ratchet does not enforce the CLI half, because a printed string and a line
   the robot speaks cannot be told apart by rule; review does.
 - Adding a file format this tree has never carried (a `Dockerfile`, a
@@ -183,7 +178,6 @@ to different readers.
 | `doc/reference/` | Reference — the reader wants a fact | Complete and lookup-shaped. No procedures |
 | `doc/explanation/` | Explanation — the reader wants to understand | Why it is built this way. No procedures |
 | `doc/ja/` | Japanese translations of the English documentation | Mirror the English structure and update with the source; English is the source of truth |
-| `examples/**/README.md` | Runnable examples | **Self-contained** — an example a reader copies out has to still make sense, so these are not split across `doc/` |
 | `docs-site/` | The documentation site | A rendering of `doc/`, built by `sync-doc.mjs`. Write the page in `doc/`; only one splash per locale is written here |
 | `integrations/**` | Separate uv workspaces | Own their install and run commands; this workspace cannot state them |
 | `scripts/README.md` | The user-facing CLI surface | Reference for every subcommand, with its usage |

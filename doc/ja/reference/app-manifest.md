@@ -1,25 +1,25 @@
 # アプリマニフェスト — `palmimo.toml`
 
-Palmimo に搭載するアプリ（このリポジトリのサンプルのような、 `pyproject.toml` ベースの Python プロジェクト）は、ルートに置く 1 つの静的ファイル、 `palmimo.toml` で自身を宣言します。ホストはこのファイルだけを読み、アプリをカタログに掲載し、パラメーターフォームを構築して起動します。これらの情報を得るためにアプリの Python コードをインポートしたり実行したりすることはありません。`schema` はマニフェスト自体のバージョンを宣言します。将来、この形式に互換性のない変更を加える場合は値を上げます。
+Palmimo に搭載するアプリ（`pyproject.toml` ベースの Python プロジェクト）は、ルートに置く 1 つの静的ファイル、 `palmimo.toml` で自身を宣言します。ホストはこのファイルだけを読み、アプリをカタログに掲載し、パラメーターフォームを構築して起動します。これらの情報を得るためにアプリの Python コードをインポートしたり実行したりすることはありません。`schema` はマニフェスト自体のバージョンを宣言します。将来、この形式に互換性のない変更を加える場合は値を上げます。
 
 ## 例
 
-`examples/teleop/palmimo.toml` の全文です。
+カメラ付きダッシュボードのマニフェスト例です。
 
 ```toml
 schema = 1
-name = "teleop"
-description = "Drive Palmimo from a phone or laptop browser over WebSocket, with live MJPEG camera video, on the same LAN."
-command = ["palmimo-teleop", "--port", "{port}", "{no_camera}"]
+name = "camera-dashboard"
+description = "View the live camera feed in a browser on the local network."
+command = ["camera-dashboard", "--port", "{port}", "{no_camera}"]
 url = "http://{host}:{port}/"
-devices = ["camera", "motor_display"]
+devices = ["camera"]
 
 [params.port]
 type = "int"
 default = 8000
 min = 1024
 max = 65535
-description = "HTTP/WebSocket port the teleop web app is served on."
+description = "HTTP port for the dashboard."
 
 [params.no_camera]
 type = "bool"
@@ -30,7 +30,7 @@ description = "Disable the head camera video feed."
 
 ## ファイル名
 
-アプリのディレクトリには複数のマニフェストを含められます。ファイル名は `palmimo.toml` （デフォルト）、または `palmimo.<variant>.toml` とし、`<variant>` は `^[a-z][a-z0-9-]{0,39}$` に一致する必要があります。ディレクトリ内のそれ以外の名前（`palmimo_backup.toml`、 `palmimo.TOML`、`palmimo..toml`）はマニフェストとはみなされず、無視されます。各マニフェストファイルは、それぞれ独自の `name` を持つ独立したアプリで、この名前はカタログ内で一意です。アプリを名前で起動するホストは、マニフェストの指定がなければ `palmimo.toml` を読みます。`examples/agents/companion/palmimo.realtime.toml` がその例です。同じディレクトリの `palmimo.toml` はカスケード型パイプラインのアプリ、 `palmimo.realtime.toml` は OpenAI Realtime の音声ランタイムです。この 2 つは必要な環境変数とデバイスが異なるためです。
+アプリのディレクトリには複数のマニフェストを含められます。ファイル名は `palmimo.toml` （デフォルト）、または `palmimo.<variant>.toml` とし、`<variant>` は `^[a-z][a-z0-9-]{0,39}$` に一致する必要があります。ディレクトリ内のそれ以外の名前（`palmimo_backup.toml`、 `palmimo.TOML`、`palmimo..toml`）はマニフェストとはみなされず、無視されます。各マニフェストファイルは、それぞれ独自の `name` を持つ独立したアプリで、この名前はカタログ内で一意です。アプリを名前で起動するホストは、マニフェストの指定がなければ `palmimo.toml` を読みます。たとえば、同じディレクトリの `palmimo.realtime.toml` では、既定のアプリとは異なる名前、環境変数、デバイスを宣言できます。
 
 ## 表示用の翻訳
 
@@ -41,8 +41,8 @@ description = "Disable the head camera video feed."
   "schema": 1,
   "translations": {
     "ja": {
-      "description": "ブラウザからPalmimoを遠隔操作します。",
-      "params.port": "遠隔操作画面に使うポート番号です。"
+      "description": "ブラウザでカメラのライブ映像を表示します。",
+      "params.port": "ダッシュボードに使う HTTP ポートです。"
     }
   }
 }
@@ -50,7 +50,7 @@ description = "Disable the head camera video feed."
 
 メッセージキーは `description`、`env.<NAME>`、`params.<name>`、`tags.<tag>`、`assets.<name>`（アセットの `description` の翻訳）、`assets.<name>.params.<sid>` で、マニフェストで宣言した項目を参照する必要があります。`<tag>` は[タグ](#タグ)と同じ規則で正規化し、`tag_key` で照合します。1 つのロケールで、正規化すると同じ `tag_key` になる `tags.*` のキーが 2 つあれば拒否します。返されるキーは `tags.<tag_key>` です。参照検証器は未宣言のタグを拒否します。サムネイルは翻訳しません。値は空白だけではない最大 200 文字の文字列です。ファイルは最大 64 KiB で、シンボリックリンクは使用できず、1〜32 個のロケールを含められます。ロケールは `ja`、`en`、`ja-jp` のように、小文字の言語コードと任意のハイフン区切りのサブタグで指定します。
 
-Portal は UI の言語に従い、完全一致するロケール、基本言語、マニフェストの元のテキストの順で各項目を選びます。UI の言語を切り替えても、起動パラメーターやロボットが話す言語は変わりません。不明なキーや不正な任意の翻訳は Portal が読み捨て、参照検証器はカタログの生成時に拒否します。カタログは永続キャッシュを経由する場合も同じ `translations` マップを保持します。翻訳はアプリ台帳の実行設定スナップショットには含まれません。
+Portal は UI の言語に従い、完全一致するロケール、基本言語、マニフェストの元のテキストの順で各項目を選びます。UI の言語を切り替えても、起動パラメーターやロボットが話す言語は変わりません。不明なキーや不正な任意の翻訳は Portal が読み捨て、参照検証器は拒否します。翻訳はアプリ台帳の実行設定スナップショットには含まれません。
 
 ## アプリの識別情報
 
@@ -203,15 +203,6 @@ Lottie ファイルは、マーカーでくり返し方を選べます。`loop` 
 - `[assets] include` が存在しないファイル、アプリ外やシンボリックリンクの先のファイル、`assets` 以外のトップレベルキーを持つファイル、さらに `include` を持つファイル、名前が重複するファイルを指す
 - `[assets.<name>.params.<sid>]` が Lottie ファイルにないスロットを指す、または Lottie 以外のアセットに指定されている
 
-## 公式カタログ
+## アプリのマニフェスト
 
-サンプルのリリースには、公式アプリを掲載するホスト向けに生成されたカタログが含まれます。各エントリーの `source` は、アプリの Git リポジトリ、`subdir`、マニフェスト（`palmimo.toml` 以外の場合）、リリースタグを示します。また、カタログ生成時にリリースタグが指していたコミット SHA を `commit` として含みます。ホストは公式アプリをインストールする前に、タグをチェックアウトした結果がその SHA に一致することを確かめる必要があります。これにより、リリース後に移動されたタグを拒否します。
-
-## このリポジトリ内のファイル
-
-| パス | 役割 |
-|---|---|
-| [examples/teleop/palmimo.toml](../../../examples/teleop/palmimo.toml) | 上記の例 |
-| [examples/agents/companion/palmimo.toml](../../../examples/agents/companion/palmimo.toml) | コンパニオンエージェントのマニフェスト |
-| [examples/agents/companion/palmimo.realtime.toml](../../../examples/agents/companion/palmimo.realtime.toml) | コンパニオンの OpenAI Realtime 音声ランタイム。同じディレクトリ内の別アプリです |
-| [examples/agents/wakeword/palmimo.toml](../../../examples/agents/wakeword/palmimo.toml) | ウェイクワードエージェントのマニフェスト |
+公式アプリのマニフェストは [palmimo-apps](https://github.com/Jizai-inc/palmimo-apps) にあります。[palmimo-app-template](https://github.com/Jizai-inc/palmimo-app-template) はアプリ開発用の雛形です。公開アプリは [apps.palmimo.dev](https://apps.palmimo.dev) に掲載されます。

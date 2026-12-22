@@ -1,7 +1,6 @@
 # App Manifest — `palmimo.toml`
 
-An app that ships on Palmimo (a `pyproject.toml`-based Python project like the
-examples in this repository) declares itself with one static file at its
+An app that ships on Palmimo (a `pyproject.toml`-based Python project) declares itself with one static file at its
 root, `palmimo.toml`. A host reads only this file to list an app in a
 catalog, build its parameter form, and launch it — it never imports or runs
 the app's Python to find that out. `schema` declares the manifest's own
@@ -9,22 +8,22 @@ version; a future incompatible change to this format raises it.
 
 ## Example
 
-`examples/teleop/palmimo.toml`, in full:
+A manifest for a dashboard with a camera feed.
 
 ```toml
 schema = 1
-name = "teleop"
-description = "Drive Palmimo from a phone or laptop browser over WebSocket, with live MJPEG camera video, on the same LAN."
-command = ["palmimo-teleop", "--port", "{port}", "{no_camera}"]
+name = "camera-dashboard"
+description = "View the live camera feed in a browser on the local network."
+command = ["camera-dashboard", "--port", "{port}", "{no_camera}"]
 url = "http://{host}:{port}/"
-devices = ["camera", "motor_display"]
+devices = ["camera"]
 
 [params.port]
 type = "int"
 default = 8000
 min = 1024
 max = 65535
-description = "HTTP/WebSocket port the teleop web app is served on."
+description = "HTTP port for the dashboard."
 
 [params.no_camera]
 type = "bool"
@@ -41,10 +40,8 @@ An app directory may ship more than one manifest: a file named `palmimo.toml`
 `palmimo.TOML`, `palmimo..toml`) is not a manifest and is ignored. Each
 manifest file is an independent app with its own `name`, unique across the
 catalog; a host that launches an app by name with none given reads
-`palmimo.toml`. `examples/agents/companion/palmimo.realtime.toml` is an
-example: the same directory's `palmimo.toml` is the cascaded pipeline app,
-and `palmimo.realtime.toml` is the OpenAI Realtime voice runtime, because the
-two need different env vars and devices.
+`palmimo.toml`. For example, `palmimo.realtime.toml` in the same directory
+can declare a different app name, environment variables, and devices.
 
 ## Display translations
 
@@ -59,8 +56,8 @@ its own schema 1; older hosts ignore it, retaining the original descriptions.
   "schema": 1,
   "translations": {
     "ja": {
-      "description": "ブラウザからPalmimoを遠隔操作します。",
-      "params.port": "遠隔操作画面に使うポート番号です。"
+      "description": "ブラウザでカメラのライブ映像を表示します。",
+      "params.port": "ダッシュボードに使う HTTP ポートです。"
     }
   }
 }
@@ -82,8 +79,7 @@ The Portal selects each field using its UI language: exact locale first,
 then the base language, then the manifest's original text. Switching the UI
 language changes neither launch parameters nor the robot's spoken language.
 Unknown keys and malformed optional translations are ignored by Portal;
-the reference validator rejects them when building a catalog. The catalog
-carries the same `translations` map, including through the persisted cache.
+the reference validator rejects them.
 Translations are not part of the executable-settings snapshot in the app ledger.
 
 ## App identity
@@ -338,21 +334,8 @@ The reference validator rejects a manifest if any of the following holds:
 - an `[assets.<name>.params.<sid>]` names a slot the Lottie file does not have,
   or appears on an asset that is not a Lottie file
 
-## Official catalog
+## App manifests
 
-An examples release includes a generated catalog for hosts that list official
-apps. Each entry's `source` identifies the app's Git repository, `subdir`,
-manifest (when it is not `palmimo.toml`), and release tag. It also includes
-`commit`, the commit SHA the release tag pointed to when the catalog was
-generated. A host must confirm that the tag checkout resolves to that SHA
-before installing an official app; this rejects a tag that was moved after
-release.
-
-## Files in this repository
-
-| Path | Role |
-|---|---|
-| [examples/teleop/palmimo.toml](../../examples/teleop/palmimo.toml) | The example above |
-| [examples/agents/companion/palmimo.toml](../../examples/agents/companion/palmimo.toml) | Companion agent manifest |
-| [examples/agents/companion/palmimo.realtime.toml](../../examples/agents/companion/palmimo.realtime.toml) | Companion OpenAI Realtime voice runtime, a separate app in the same directory |
-| [examples/agents/wakeword/palmimo.toml](../../examples/agents/wakeword/palmimo.toml) | Wake-word agent manifest |
+Official app manifests live in [palmimo-apps](https://github.com/Jizai-inc/palmimo-apps).
+[palmimo-app-template](https://github.com/Jizai-inc/palmimo-app-template) contains a starter
+project. Published apps are listed on [apps.palmimo.dev](https://apps.palmimo.dev).

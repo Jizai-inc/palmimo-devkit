@@ -1,6 +1,6 @@
 # MCP サーバー
 
-`palmimo_sdk.mcp` は、ウェイクワードのサンプルが使うものと同じエージェントツール（forward、wave、play_asset、say、capture、...）を [Model Context Protocol](https://modelcontextprotocol.io/) 経由で公開します。 MCP に対応するクライアントであれば、Claude Code、Claude Desktop、その他の MCP エージェントから、直接ツールを一覧取得し、呼び出せます。MCP Python SDK 2.x を基に構築しており、接続するクライアントに合わせて、最新のプロトコルリビジョン（2026-07-28）と古いリビジョン（2024-11-05〜2025-11-25）のどちらもネゴシエーションできます。
+`palmimo_sdk.mcp` は SDK のエージェントツール（forward、wave、play_asset、say、capture、...）を [Model Context Protocol](https://modelcontextprotocol.io/) 経由で公開します。 MCP に対応するクライアントであれば、Claude Code、Claude Desktop、その他の MCP エージェントから、直接ツールを一覧取得し、呼び出せます。MCP Python SDK 2.x を基に構築しており、接続するクライアントに合わせて、最新のプロトコルリビジョン（2026-07-28）と古いリビジョン（2024-11-05〜2025-11-25）のどちらもネゴシエーションできます。
 
 ## インストール
 
@@ -111,4 +111,3 @@ PALMIMO_MCP_LOG_TOOL_CALLS=full uv run python -m palmimo_sdk.mcp
 ## 関連ドキュメント
 
 - [`build_mcp_server()`](../reference/api-reference.md#palmimo_sdkmcp) — この CLI の背後にある API
-- [OpenClaw 接続キット](../../../examples/agents/openclaw/README.md) — コンテナからこのサーバーを動かす

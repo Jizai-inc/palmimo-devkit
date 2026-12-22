@@ -2,7 +2,7 @@
 
 # Palmimo DevKit
 
-**AI エージェントに身体を。** Palmimo DevKit は、自分で書いた Python で動かせる 6 本脚の卓上 AI ロボットです。オープンソースの SDK、MCP サーバー、エージェントのサンプルを [Jizai Inc.](https://jizai.ai/) が提供しています。
+**AI エージェントに身体を。** Palmimo DevKit は、自分で書いた Python で動かせる 6 本脚の卓上 AI ロボットです。オープンソースの SDK と MCP サーバーを [Jizai Inc.](https://jizai.ai/) が提供しています。
 
 [Web サイト](https://palmimo.dev) · [ドキュメント](https://docs.palmimo.dev/ja/) · [DevKit を入手](https://palmimo.dev)
 
@@ -14,11 +14,11 @@
 
 </div>
 
-Palmimo は、カスタマイズできる汎用 AI ロボットです。目を合わせ、声に応え、表情や身振りで語りかける卓上のコンパニオンです。 **Palmimo DevKit** はその開発キットです。ロボットは組み立て・テスト済みで届きます。このリポジトリには、それを動かすソフトウェアを収めています。Python SDK、LLM のツール呼び出しをロボットの動作に変える MCP サーバーとエージェントのサンプル、そしてドキュメントです。
+Palmimo は、カスタマイズできる汎用 AI ロボットです。目を合わせ、声に応え、表情や身振りで語りかける卓上のコンパニオンです。 **Palmimo DevKit** はその開発キットです。ロボットは組み立て・テスト済みで届きます。このリポジトリでは Python SDK、MCP サーバー、ドキュメントを提供します。公式アプリは [apps.palmimo.dev](https://apps.palmimo.dev) で探せます。
 
 内部では、脚の 18 個のサーボがトライポッド歩容で歩行を担い、サーボで動く首が丸いフェイスディスプレイの向きを変え、小さな表情エンジンが表情を作ります。すべて数行の Python から操作でき、ロボティクスの予備知識は必要ありません。
 
-基本となる考え方は、単一の**モーションエンジン**（純粋な歩容計算と逆運動学（IK）、I/O なし）で、差し替え可能なフロントエンドからロボットを動かすことです。フロントエンドには `palmimo_sdk` Python API とエージェントアプリのサンプルがあります。どのモーションも、サーボに届く前に、ハードウェアを接続しないドライランで計算できます。
+基本となる考え方は、単一の**モーションエンジン**（純粋な歩容計算と逆運動学（IK）、I/O なし）で、差し替え可能なフロントエンドからロボットを動かすことです。フロントエンドには `palmimo_sdk` Python API と、それを利用するアプリがあります。どのモーションも、サーボに届く前に、ハードウェアを接続しないドライランで計算できます。
 
 ```
 Palmimo.forward() → step() → MotionEngine computes → {servo_name: tick} → ServoDriver → hardware
@@ -27,14 +27,14 @@ Palmimo.forward() → step() → MotionEngine computes → {servo_name: tick} �
 
 ## ✨ 特長
 
-- **AI エージェントに対応** — `palmimo_sdk.agent` は LLM のツール呼び出しをロボットの動作に変えます（歩く、手を振る、視線を向ける、表情を変える、話す、フレームを撮影する）。背後のモデルは差し替え可能です。`palmimo_sdk.mcp` は同じツールを MCP 経由で Claude Code、 OpenClaw、その他の MCP クライアントに提供します。サンプルアプリにはウェイクワードエージェントと常時稼働するコンパニオンエージェントがあります。[サンプル](examples/README.md)と [MCP での提供](doc/ja/guides/mcp-server.md)を参照してください。
+- **AI エージェントに対応** — `palmimo_sdk.agent` は LLM のツール呼び出しをロボットの動作に変えます（歩く、手を振る、視線を向ける、表情を変える、話す、フレームを撮影する）。背後のモデルは差し替え可能です。`palmimo_sdk.mcp` は同じツールを MCP 経由で Claude Code、OpenClaw、その他の MCP クライアントに提供します。 [MCP での提供](doc/ja/guides/mcp-server.md)を参照してください。
 - **数行の Python で操作** — `robot.wave()`、`robot.look(...)`、`robot.forward()`。
 - **18 種類の組み込みモーション** — 歩行と旋回（`forward`、`strafe_left/right`、 `rotate_left/right`、`creep`）、ジェスチャー（`wave`、`bow`、`clap`、...）、ポーズ（`stretch`、`dance`、`pushup`、...）を、逆位相の**トライポッド歩容**で動かします。全一覧は[モーション一覧](doc/ja/reference/motions.md#利用可能なモーション)を参照してください。
 - **ピッチ・ヨー方向に動く首** — `look(pitch, yaw)` で、歩行とは独立に、同時に向きを変えられます。首には 3 つ目の関節もあり、モーションエンジンはそれをニュートラルに保ちます。[モーションの制御](doc/ja/guides/controlling-motions.md#実際のハードウェアにも送る)を参照してください。
 - **振り付け** — `Palmimo.play_realtime()` で `(motion, seconds)` のステップを順に実行します。
 - **豊かな表情** — パラメトリックな（画像素材を使わず数式で描く）表情のバリエーション（HAPPY、ANGRY、SAD、EXCITED、THINKING、SLEEPY、…）を、USB-CDC 経由でフェイスディスプレイ基板に描画します。感情はホストが決め、基板は描画だけを担当します。
-- **音声（オプション）** — `piper-plus` TTS と、GTCRN によるノイズ除去を備えた共有マイクストリームによる収音（`palmimo_sdk.audio`）を、エージェントアプリのサンプルが使います。
-- **中核となる Python API** — `palmimo_sdk.Palmimo` が 1 つの `MotionEngine` を動かします。エージェントアプリのサンプル（[サンプル](examples/README.md)を参照）は、その上にフロントエンドとして構築されています。
+- **音声（オプション）** — `piper-plus` TTS と、GTCRN によるノイズ除去を備えた共有マイクストリームによる収音（`palmimo_sdk.audio`）を提供します。
+- **中核となる Python API** — `palmimo_sdk.Palmimo` を通じてアプリは 1 つの `MotionEngine` を利用します。
 - **まずドライラン** — どのモーションもハードウェアなしで計算できるので、ロボットを接続せずにモーション API を試せます。サーボバス、フェイスディスプレイ、スピーカーを必要とする呼び出しの多くは、対象がなければ何もしません。例外を送出するものは [API リファレンス](doc/ja/reference/api-reference.md)に記載しています。
 
 <div align="center">
@@ -57,7 +57,7 @@ Palmimo DevKit は、21 個のシリアルバスサーボ（脚 18 個と首 3 �
 
 ## 🔓 公開しているものと、同梱されるもの
 
-- **現在公開中（Apache-2.0）:** `palmimo_sdk` Python SDK とドライバー、エージェントレイヤーと MCP サーバー、エージェントのサンプルと OpenClaw 接続キット、 LeRobot プラグイン、診断ツール、そしてこのドキュメントです。
+- **現在公開中（Apache-2.0）:** `palmimo_sdk` Python SDK とドライバー、エージェントレイヤーと MCP サーバー、LeRobot プラグイン、診断ツール、そしてこのドキュメントです。
 - **段階的に公開予定:** SDK 以外の開発スタックも、シミュレーション用のロボットモデルとロボット学習用の環境から順に公開します。今後の公開は [Discussions → Announcements](https://github.com/Jizai-inc/palmimo-devkit/discussions/categories/announcements) をご覧ください。
 - **非公開:** ハードウェアの製造設計です。ハードウェアに関する要望の送付先は [CONTRIBUTING → 対象範囲](CONTRIBUTING.md#scope-what-lives-here)を参照してください。
 
@@ -132,7 +132,8 @@ for _ in range(100):
 | [モーションの制御](doc/ja/guides/controlling-motions.md) | 自分で書いた Python からロボットを動かす |
 | [MCP での提供](doc/ja/guides/mcp-server.md) | ロボットのツールを MCP クライアントに公開する |
 | [新しいモーションの追加](doc/ja/guides/motion-development-guide.md) | エンジンからテストまでの完全なチェックリスト |
-| [サンプル](examples/README.md) | このワークスペースに同梱されるエージェントアプリ |
+| [palmimo-apps](https://github.com/Jizai-inc/palmimo-apps) | 公式アプリのソースコード |
+| [palmimo-app-template](https://github.com/Jizai-inc/palmimo-app-template) | アプリ開発の雛形 |
 | [LeRobot 連携](integrations/lerobot/README.md) | ロボットとテレオペレータのプラグイン。意図的に別の uv ワークスペースにしています。これらは `lerobot` に依存しますが、このツリー自身の依存解決には意図的に含めていません |
 | [リリース](doc/ja/guides/releasing.md) | リリースのタグ付けとドラフトの公開 |
 

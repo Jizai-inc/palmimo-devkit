@@ -85,11 +85,9 @@ defaults; see the `_BOW_*` / `_STRETCH_*` ClassVars in `engine.py`.
 robot: the fold drives the knee past the IK model's nominal range, whose
 physical limit is not modeled.
 
-`dance()` is the continuous body sway (run it with `step()` / `run()`) — the
-default in the demo app (runs until stopped, like every motion). For a
-finished one-shot performance — sway a few times, hold, then glide home —
-use `perform_dance()` (see "Dance Tuning"); the demo plays this with
-`--dance-oneshot`.
+`dance()` sways the body continuously while driven by `step()` or `run()`.
+`perform_dance()` sways a few times, holds, then glides back to neutral
+(see "Dance Tuning").
 
 ## Core Methods
 
@@ -1994,11 +1992,10 @@ stdout handler here would corrupt every stdio-transport session, since stdout
 is the MCP protocol stream on that transport.
 
 ### CLI: `python -m palmimo_sdk.mcp`
-Wires a real `Palmimo` (servo bus, face display, speaker, head camera — each
-degrading to `None` for unavailable hardware. Reservation failures and incompatible
-display firmware abort startup with exit status 1. The probes otherwise follow
-`_build_servo_driver` in the
-wake-word example) to `build_mcp_server()` and serves it, over either stdio
+Wires a real `Palmimo` to `build_mcp_server()`. The servo bus, face display,
+speaker, and head camera each degrade to `None` if unavailable. Reservation
+failures and incompatible display firmware abort startup with exit status 1.
+The server supports stdio
 (the default, for a local MCP client sharing this process's stdin/stdout) or
 streamable HTTP (for a client on a different machine than the robot). See
 [the MCP server guide](../guides/mcp-server.md) for the run commands, the full CLI flag

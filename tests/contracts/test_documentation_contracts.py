@@ -104,7 +104,6 @@ MARKDOWN_SCAN_ROOTS = (
     REPO_ROOT / "CONTRIBUTING.md",
     REPO_ROOT / "doc",
     REPO_ROOT / "docs-site",
-    REPO_ROOT / "examples",
     REPO_ROOT / "integrations",
     REPO_ROOT / "packages",
     REPO_ROOT / "scripts",
@@ -132,15 +131,6 @@ COMMAND_PAGES = frozenset(
         "doc/guides/raspberry-pi-setup.md",
         "doc/guides/releasing.md",
         "docs-site/README.md",
-        # The one command this repository states that no single example's own
-        # README can own: the editable-overlay invocation for developing an
-        # example against local, unreleased SDK changes applies uniformly to
-        # every standalone example project, not to one of them.
-        "examples/README.md",
-        "examples/agents/companion/README.md",
-        "examples/agents/openclaw/README.md",
-        "examples/agents/wakeword/README.md",
-        "examples/teleop/README.md",
         # Its own uv workspace, resolved separately from this one, so its
         # install and run commands cannot be stated from here.
         "integrations/lerobot/README.md",
@@ -155,9 +145,7 @@ COMMAND_PAGES = frozenset(
 def _markdown_files(*roots: Path) -> list[Path]:
     # Enumerate through git (tracked, plus new files git would accept) rather
     # than rglob'ing the working tree: only what git ships can reach the
-    # published mirror, and runtime state written under a git-ignored path
-    # (e.g. the openclaw kit's volumes/, which OpenClaw fills with third-party
-    # plugin markdown at runtime) must not be held to this tree's contracts.
+    # published mirror. Git-ignored runtime files are outside the contract.
     # Same shipped-file rationale as _shipped_files in test_comment_language.py.
     for root in roots:
         # A stale root would silently narrow the contract; fail loudly instead.
@@ -230,7 +218,8 @@ def _git_tracked_markdown_files() -> list[Path]:
         text=True,
         check=True,
     )
-    files = sorted(REPO_ROOT / line for line in result.stdout.splitlines() if line)
+    paths = (REPO_ROOT / line for line in result.stdout.splitlines() if line)
+    files = sorted(path for path in paths if path.is_file())
     assert files, "git ls-files found no tracked markdown files under this repository"
     return files
 

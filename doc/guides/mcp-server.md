@@ -1,6 +1,6 @@
 # MCP Server
 
-`palmimo_sdk.mcp` exposes the same agent tools the wake-word example drives
+`palmimo_sdk.mcp` exposes the SDK's agent tools
 (forward, wave, play_asset, say, capture, ...) over the
 [Model Context Protocol](https://modelcontextprotocol.io/), so any
 MCP-speaking client — Claude Code, Claude Desktop, or another MCP agent — can
@@ -158,4 +158,3 @@ PALMIMO_MCP_LOG_TOOL_CALLS=full uv run python -m palmimo_sdk.mcp
 ## Related Documents
 
 - [`build_mcp_server()`](../reference/api-reference.md#palmimo_sdkmcp) — the API behind this CLI
-- [OpenClaw connection kit](../../examples/agents/openclaw/README.md) — driving this server from a container
