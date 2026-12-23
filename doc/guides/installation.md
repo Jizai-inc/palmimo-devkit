@@ -26,10 +26,9 @@ TTS, the head camera, and the MCP server. With `--no-dev` only the core
 same names at the workspace root (e.g. `uv sync --no-dev --extra voice`), the
 same way they work for anyone using `palmimo_sdk` as a standalone library.
 
-The examples under `examples/` (the wake-word agent, the companion agent,
-`palmimo_teleop`) are each their own standalone uv project, not a member of
-this workspace — `uv sync` here does not install their dependencies. See
-[examples/README.md](../../examples/README.md) for how to install and run one.
+See [palmimo-apps](https://github.com/Jizai-inc/palmimo-apps) for official app installation
+instructions and [palmimo-app-template](https://github.com/Jizai-inc/palmimo-app-template)
+for a starter project.
 
 ### Using `palmimo_sdk` as a library, outside this clone
 
@@ -140,8 +139,8 @@ https://tyc.rei-yumesaki.net/material/corpus/ (details:
 | Error | Fix |
 |--------|------|
 | `ModuleNotFoundError: dynamixel_sdk` | `uv sync` |
-| `ModuleNotFoundError: sounddevice` / `sherpa_onnx` | `uv sync` (inside the example's own directory if the error came from running one); `uv sync --extra voice` when using `palmimo_sdk` standalone |
-| `ModuleNotFoundError: cv2` / `mediapipe` | `uv sync` (inside the example's own directory if the error came from running one); `uv sync --extra vision` when using `palmimo_sdk` standalone |
+| `ModuleNotFoundError: sounddevice` / `sherpa_onnx` | `uv sync --extra voice` |
+| `ModuleNotFoundError: cv2` | `uv sync --extra vision` |
 | `RuntimeError: piper-plus is not installed` | `uv sync`; installs piper-plus via `palmimo-sdk[speech]` |
 | `RuntimeError: failed to download piper voice model ...` | The first-run voice download could not reach the network. Connect, or copy the voice directory in as described above. |
 | `RuntimeError: no audio player available` | `Speaker` plays synthesized speech via `aplay`/`ffplay` (Linux) or `afplay` (macOS) — install one (e.g. `sudo apt install alsa-utils`) |

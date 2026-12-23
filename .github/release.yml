@@ -17,9 +17,8 @@ changelog:
       labels:
         - sdk
         - motion
-    - title: Examples & integrations
+    - title: Integrations
       labels:
-        - example
         - integration
     - title: Fixes
       labels:

@@ -56,20 +56,8 @@ HTML_COMMENT = re.compile(r"<!--.*?-->", re.DOTALL)
 FENCED_CODE = re.compile(r"^[ \t]*(```|~~~).*?(^[ \t]*\1|\Z)", re.DOTALL | re.MULTILINE)
 INLINE_CODE = re.compile(r"`[^`\n]*`")
 
-# Text the robot speaks, not text explaining the code, so it stays Japanese even
-# though everything else in the tree is English.
-RUNTIME_TEXT_FILES: frozenset[str] = frozenset(
-    {
-        # The companion agent's system prompts: character, tool contract, and
-        # per-turn-kind (idle/respond) behavior rules the LLM reads at chat
-        # time -- output the agent speaks from, not documentation about the
-        # agent.
-        "examples/agents/companion/palmimo_companion_agent/core/prompts/persona.md",
-        "examples/agents/companion/palmimo_companion_agent/core/prompts/identity.md",
-        "examples/agents/companion/palmimo_companion_agent/core/prompts/idle.md",
-        "examples/agents/companion/palmimo_companion_agent/core/prompts/respond.md",
-    }
-)
+# Runtime text carries product output such as system prompts.
+RUNTIME_TEXT_FILES: frozenset[str] = frozenset()
 
 # Shipped files exempt from every check, and why. A reason is required: it is
 # what a later reader weighs when deciding whether the exemption still holds.
@@ -80,10 +68,6 @@ UNCHECKED_BY_DESIGN: Mapping[str, str] = {
             "uv.lock",
             # The nested LeRobot workspace resolves its own.
             "integrations/lerobot/uv.lock",
-            # Each standalone example project resolves its own.
-            "examples/teleop/uv.lock",
-            "examples/agents/wakeword/uv.lock",
-            "examples/agents/companion/uv.lock",
         ),
         "resolved by uv — a failure here could not be fixed by translating",
     ),
@@ -96,7 +80,6 @@ UNCHECKED_BY_DESIGN: Mapping[str, str] = {
             "integrations/lerobot/LICENSE",
             "integrations/lerobot/lerobot_robot_palmimo/LICENSE",
             "integrations/lerobot/lerobot_teleoperator_palmimo/LICENSE",
-            "examples/agents/openclaw/LICENSE",
         ),
         "upstream Apache-2.0 text, reproduced verbatim and never edited here",
     ),
@@ -187,9 +170,7 @@ def _is_logger(expression: ast.expr) -> bool:
     """Report whether an expression names a logger.
 
     Held to the receiver's name because the method names alone are too common:
-    ``parser.error(...)`` is argparse writing usage text to the operator. What
-    language this tree's CLI speaks is unsettled — its examples disagree today
-    — so that text is left to whoever settles it rather than decided here.
+    ``parser.error(...)`` is argparse writing usage text to the operator.
     """
     if isinstance(expression, ast.Call):
         return _is_logger(expression.func)
@@ -532,7 +513,6 @@ def test_markdown_code_samples_may_stay_japanese_while_prose_may_not(tmp_path: P
         ("docs-site/src/site-pages/ja/index.mdx", True),
         ("doc/guides/japanese.md", False),
         ("doc/ja/guides/installation.mdx", False),
-        ("examples/README.ja.md", False),
         ("docs-site/src/site-pages/ja/other.mdx", False),
     ],
 )

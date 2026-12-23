@@ -701,8 +701,7 @@ class HeadShakeTool(Expressive):
 # a motion (see PalmimoLike's own "Sleep / wake" section). Plain Tool, not
 # Expressive: sleep/wake are not a gesture layer to choreograph a face/say
 # alongside -- an app that wants a "going to sleep" expression composes it on
-# top of this tool (e.g. the companion example's own override), the same way
-# StopTool stays a plain Tool.
+# top of this tool.
 
 
 class SleepTool(Tool):
@@ -720,10 +719,8 @@ class SleepTool(Tool):
     # Palmimo.sleep() drives its own plain time.sleep() frame loop -- it never
     # takes a cancel snapshot or checks one -- so there is no MotionCancelled
     # for a race to ever land on; the glide simply runs to completion
-    # regardless. Marking this True would additionally mislead a caller like
-    # the companion example's `_run_cancellable`, which would consume a
-    # barge-in's cancel() as "handled" while the sleep glide finishes on its
-    # own, silently swallowing the interrupt instead of surfacing it.
+    # regardless. Marking this True could make a caller treat a barge-in as
+    # handled while the sleep glide is still running.
     long_running: ClassVar[bool] = False
     drives_servos: ClassVar[bool] = True
 

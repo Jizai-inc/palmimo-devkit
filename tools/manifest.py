@@ -1,9 +1,7 @@
 """Reference validator for `palmimo.toml` app manifests (schemas 1 and 2).
 
 Validates the rules in [doc/reference/app-manifest.md](../doc/reference/app-manifest.md).
-Portal owns the implementation that runs on-device;
-this module exists so this repository's own tests can assert its example
-manifests and invalid fixtures agree with the published spec.
+Palmimo Portal owns the on-device implementation.
 """
 
 from __future__ import annotations
@@ -50,7 +48,7 @@ _PRESENTABLE_CATEGORIES = frozenset(
 )
 # Extra keys each param type accepts beyond {type, default, description} (both
 # always allowed: default is optional-required by every type, description is
-# free-form documentation the example manifests use throughout).
+# free-form documentation).
 PARAM_TYPE_EXTRA_KEYS: dict[str, frozenset[str]] = {
     "string": frozenset({"pattern", "max_length"}),
     "int": frozenset({"min", "max"}),
@@ -207,15 +205,6 @@ class AppManifest:
 def is_manifest_filename(name: str) -> bool:
     """Whether *name* is a `palmimo.toml` manifest filename (see MANIFEST_FILENAME_RE)."""
     return MANIFEST_FILENAME_RE.fullmatch(name) is not None
-
-
-def discover_manifests(app_dir: Path) -> list[Path]:
-    """Return every manifest file directly in *app_dir*, sorted for deterministic output.
-
-    Non-recursive: an app's own package directories (e.g.
-    `palmimo_companion_agent/`) are never searched.
-    """
-    return sorted(path for path in app_dir.iterdir() if path.is_file() and is_manifest_filename(path.name))
 
 
 def load_manifest(path: Path) -> AppManifest:

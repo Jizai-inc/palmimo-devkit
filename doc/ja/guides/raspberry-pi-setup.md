@@ -94,9 +94,9 @@ curl -LsSf https://astral.sh/uv/install.sh | sh
 |---|---|---|
 | SDK の `HeadCamera` | `opencv-python` | `v4l-utils` |
 | SDK の TTS（`palmimo_sdk.io.speaker`） | `piper-plus` パッケージ | 音声モデル以外は不要 |
-| SDK の `MicStream` / ウェイクワードエージェントのサンプル | `sounddevice` | `libportaudio2` |
+| SDK の `MicStream` | `sounddevice` | `libportaudio2` |
 
-カメラを使うすべてのアプリは、同じカメラ処理を共有します。`opencv-python` には V4L2 ドライバー、`/dev/video<id>` の読み取り権限、そして Lite イメージでは wheel がリンクする OpenGL ランタイムが必要です。`libgl1` がないとインポート自体が `ImportError: libGL.so.1: cannot open shared object file` で失敗します。その結果、 MCP サーバーの `capture` ツールが無効になり、コンパニオンエージェントは起動できなくなります。
+カメラを使うすべてのアプリは、同じカメラ処理を共有します。`opencv-python` には V4L2 ドライバー、`/dev/video<id>` の読み取り権限、そして Lite イメージでは wheel がリンクする OpenGL ランタイムが必要です。`libgl1` がないとインポート自体が `ImportError: libGL.so.1: cannot open shared object file` で失敗します。その場合、MCP サーバーの `capture` ツールはカメラが接続されていないことを返します。
 
 ```bash
 sudo apt-get update
@@ -104,7 +104,7 @@ sudo apt-get install -y v4l-utils libgl1
 v4l2-ctl --list-devices                 # list connected cameras
 ```
 
-SDK の `sounddevice` ベースのマイク収音（`MicStream`、ウェイクワードエージェントのサンプル）を使うアプリには、さらに **PortAudio C ライブラリ**が必要です。これがないと、起動時に `OSError: PortAudio library not found` で失敗します。
+SDK の `sounddevice` ベースのマイク収音（`MicStream`）を使うアプリには、さらに **PortAudio C ライブラリ**が必要です。これがないと、起動時に `OSError: PortAudio library not found` で失敗します。
 
 ```bash
 sudo apt-get install -y libportaudio2

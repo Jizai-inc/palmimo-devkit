@@ -10,8 +10,7 @@ for a local MCP client such as Claude Code) or streamable HTTP (for a client
 running on a different machine than the robot).
 
 Every peripheral is probed the same way :func:`_build_servo_driver` probes
-the servo bus (mirroring
-``palmimo_wakeword_agent.wiring._build_servo_driver``): construct, then try to
+the servo bus. Each probe constructs the peripheral and then tries to
 connect/open it right away, catching failure (missing optional dependency,
 no hardware attached, wrong port, ...) and warning instead of raising, so the
 server still starts compute-only / voice-less / camera-less rather than
@@ -365,7 +364,6 @@ def _close_interrupted_probe(close: Callable[[], None], label: str) -> None:
 def _build_servo_driver(servo_port: str | None) -> ServoDriver | None:
     """Build and probe-connect the servo driver, degrading to compute-only on failure.
 
-    Same pattern as ``palmimo_wakeword_agent.wiring._build_servo_driver``:
     :class:`~palmimo_sdk.io.dynamixel.DynamixelDriver` never touches hardware
     in ``__init__``, so the only way to probe it is to call :meth:`connect`
     right away and see whether it raises.
@@ -745,7 +743,7 @@ def _build_http_app(server: Server[Any], host: str = "127.0.0.1", token: str | N
       rather than left silently off, and is replaced with a narrower,
       purpose-fit guard: :class:`_RejectBrowserOriginASGIApp` rejects any
       request carrying an ``Origin`` header at all. A non-browser MCP client
-      (curl, the reference ``mcp`` client, this SDK's own examples) never
+      (curl or the reference ``mcp`` client) never
       sends one; only a browser's ``fetch``/``XHR`` does -- which is exactly
       the DNS-rebinding attack vector this exists to stop, without needing to
       guess what Host header a legitimate client will present.

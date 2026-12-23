@@ -3,7 +3,7 @@
 The OSS-release licensing policy settled the scope: an `SPDX-License-Identifier` header is
 required only on `palmimo_sdk` package code — the tree that a downstream
 consumer imports and that a license scanner attributes to this project.
-Examples, tests, and scripts are deliberately out of scope; they are demo /
+Tests and scripts are deliberately out of scope; they are demo /
 verification code, not distributable package sources, so this contract does
 not touch them.
 """

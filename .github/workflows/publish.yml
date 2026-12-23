@@ -1,6 +1,5 @@
 # Publishes palmimo-sdk to PyPI via Trusted Publishing (OIDC -- no stored
-# token) when a maintainer publishes an SDK (`vX.Y.Z`) release. Catalog
-# (`examples-vX.Y.Z`) releases do not run this workflow. See
+# token) when a maintainer publishes an SDK (`vX.Y.Z`) release. See
 # doc/guides/releasing.md.
 #
 # A pre-release (a tag with a hyphen, e.g. v1.2.0-rc1) and a manual

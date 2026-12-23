@@ -1,11 +1,10 @@
-"""Schema 2 asset declarations and filesystem boundaries at catalog publication."""
+"""Schema 2 asset declarations and filesystem boundaries in app manifests."""
 
 import json
 from pathlib import Path
 
 import pytest
 
-from tools.build_catalog import build_catalog
 from tools.manifest import ManifestError, load_manifest
 
 
@@ -16,7 +15,7 @@ PARAM = '[assets.welcome.params.eye_color]\ndescription = "Eye color"\n'
 
 @pytest.fixture
 def app(tmp_path: Path) -> Path:
-    directory = tmp_path / "examples" / "demo"
+    directory = tmp_path / "demo"
     (directory / "assets").mkdir(parents=True)
     animation = {
         "v": "5.7.4",
@@ -35,7 +34,7 @@ def app(tmp_path: Path) -> Path:
 
 
 @pytest.mark.parametrize("layout", ["none", "inline", "include", "gif", "png", "jpg", "jpeg"])
-def test_catalog_build_accepts_schema_two_assets(app: Path, layout: str) -> None:
+def test_manifest_accepts_schema_two_assets(app: Path, layout: str) -> None:
     body = BASE.format(schema=2)
     if layout == "inline":
         body += ASSET + 'tags = ["greeting"]\n' + PARAM
@@ -54,9 +53,6 @@ def test_catalog_build_accepts_schema_two_assets(app: Path, layout: str) -> None
     if layout in {"inline", "include"}:
         assert manifest.assets["welcome"].params == {"eye_color": "Eye color"}
         assert set(manifest.assets) == ({"welcome", "extra"} if layout == "include" else {"welcome"})
-    catalog = build_catalog("examples-v0.2.0", "a" * 40, root=app.parents[1])
-    assert [entry["name"] for entry in catalog["apps"]] == ["asset-demo"]
-    assert catalog["apps"][0]["source"]["subdir"] == "examples/demo"
 
 
 def test_schema_one_rejects_assets(app: Path) -> None:
@@ -180,23 +176,3 @@ def test_asset_translations_follow_validated_declarations(app: Path, key: str) -
             load_manifest(path)
     else:
         assert load_manifest(path).translations["ja"] == messages
-        catalog = build_catalog("examples-v0.2.0", "a" * 40, root=app.parents[1])
-        assert catalog["apps"][0]["translations"]["ja"] == messages
-
-
-def test_catalog_keeps_listing_and_asset_translations_in_one_locale(app: Path) -> None:
-    path = app / "palmimo.toml"
-    path.write_text(BASE.format(schema=2) + 'tags = ["Dance"]\nthumbnail = "cover.png"\n' + ASSET + PARAM)
-    messages = {
-        "tags. ＤＡＮＣＥ ": "Translated app tag",
-        "assets.welcome": "Translated asset",
-        "assets.welcome.params.eye_color": "Translated slot",
-    }
-    path.with_name("palmimo.toml.i18n.json").write_text(json.dumps({"schema": 1, "translations": {"ja": messages}}))
-
-    catalog = build_catalog("examples-v0.2.0", "a" * 40, root=app.parents[1])
-    assert catalog["apps"][0]["translations"]["ja"] == {
-        "tags.dance": "Translated app tag",
-        "assets.welcome": "Translated asset",
-        "assets.welcome.params.eye_color": "Translated slot",
-    }
