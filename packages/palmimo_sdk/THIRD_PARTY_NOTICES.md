@@ -119,8 +119,7 @@ section is the only place the runtime is attributed.
   MIT, Copyright (c) Microsoft Corporation, https://github.com/microsoft/onnxruntime.
   MIT requires its copyright and permission notice to accompany the binary,
   and since the wheel ships neither, this entry is the only place that
-  obligation is met. The same runtime is a declared dependency of both example
-  agents in its own right (`onnxruntime` on PyPI), attributed there as well.
+  obligation is met.
 - Also bundles `libsherpa-onnx-c-api.so` and `libsherpa-onnx-cxx-api.so`,
   which are sherpa-onnx's own code under the Apache-2.0 above.
 
@@ -233,9 +232,7 @@ Applies to head camera capture (`palmimo_sdk.io.camera`).
   libtasn1 on macOS wheels). See `LICENSE-3RD-PARTY.txt` in the installed
   `opencv_python` dist-info for the full list and license texts.
 - Beyond that file the wheel ships no `NOTICE`, so Apache-2.0 §4(d) propagates
-  nothing further. The same FFmpeg binaries also arrive through
-  `opencv-contrib-python` — see
-  [`../../examples/agents/companion/THIRD_PARTY_NOTICES.md`](../../examples/agents/companion/THIRD_PARTY_NOTICES.md).
+  nothing further.
 
 ## `hardware` extra
 

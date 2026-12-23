@@ -76,8 +76,7 @@ public controls and file format.
   `speech` extra; `palmimo_sdk.io.speaker.Speaker` itself is engine-agnostic and
   only owns queueing/playback. Shared mic capture, GTCRN denoise, and DTLN-AEC echo
   cancellation (`palmimo_sdk.audio`) live behind the `voice` extra. Any further voice-command
-  processing (VAD / KWS / ASR) is the caller's responsibility, built on top of these —
-  see the `examples/agents/wakeword` app for a concrete instance
+  processing (VAD / KWS / ASR) is the caller's responsibility, built on top of these.
 - **`palmimo_sdk.io` owns I/O resources**: every hardware boundary is consolidated
   under `io/` — servos are `ServoDriver` / `DynamixelDriver`, camera capture is
   `HeadCamera`, and mic/speaker/display are `Microphone` / `MicStream` / `Speaker` /
@@ -176,12 +175,10 @@ for API, storage, and error contracts.
 
 ### Package Structure
 
-A uv-managed workspace holding the SDK core; `palmimo_sdk` is the only member.
-The examples under `examples/` each consume it through the `Palmimo` facade,
-but as their own standalone uv projects depending on the published
-`palmimo-sdk` package, not as workspace members — see
-[examples/README.md](../../examples/README.md). The dependency only ever runs
-one way — the core never imports a package built on top of it:
+`palmimo_sdk` is the only member of the uv workspace. Official apps in
+[palmimo-apps](https://github.com/Jizai-inc/palmimo-apps) depend on the
+published `palmimo-sdk` package and use it through the `Palmimo` facade.
+The SDK never imports apps built on it.
 
 ```
 pyproject.toml                          # uv workspace root
@@ -212,11 +209,6 @@ packages/
       audio/aec.py                      # EchoCanceller — AudioProcessor implementation wrapping GatedDtlnCanceller
       audio/processor.py                # AudioProcessor protocol (WAV in/out, DI/cascade) + Denoiser/ClipDenoiser + int16_to_wav/wav_to_int16/wav_to_int16_multi
     tests/                              # engine / robot / driver / kinematics tests
-examples/
-  agents/
-    wakeword/                              # Wake-word voice agent example (Silero VAD + Whisper STT + LLM tool-calling)
-    companion/                             # Always-on companion agent example (idle loop + speech/vision-driven responses, LLM tool-calling)
-    openclaw/                              # Connection kit for driving Palmimo from OpenClaw (self-hosted AI assistant) over the MCP server
 scripts/                                # Supported user diagnostics (diagnose_servos: scan / power / errors / joints / recover / oscillate)
 ```
 
@@ -245,9 +237,7 @@ scripts/                                # Supported user diagnostics (diagnose_s
 3. **Driver abstraction** — I/O is encapsulated behind the `ServoDriver` ABC, in
    preparation for future backends
 4. **Lean core** — heavy optional dependencies (voice / tts) stay behind extras.
-   `import palmimo_sdk` costs one base dependency (`pyserial`), and app-level processing
-   built on top of them lives in the `examples/` apps (this is also a premise of
-   distributing it as an OSS library)
+   `import palmimo_sdk` costs one base dependency (`pyserial`), and apps handle their own application logic.
 
 As shown in the software architecture diagram above, the entry-point class `Palmimo`
 delegates motion computation to `MotionEngine`, and I/O is encapsulated behind `ServoDriver`.
@@ -414,6 +404,14 @@ stops or an SSH session drops.
   whether the robot is bearing load. That is not in tension with leaving torque on
   above: a guard acts while control still works, this is what happens when it does not
 
+The face backend is a protocol 2 asset player. The platform owns firmware and
+asset storage; FaceDisplay owns serialized playback commands and tap delivery.
+The facade and agent compatibility APIs share one name resolver before protocol 2
+playback; [Display names](../reference/api-reference.md#display-names)
+defines that compatibility boundary.
+Its catalog joins declarations with live firmware metadata, so vocabulary follows
+the assets actually installed. See [FaceDisplay](../reference/api-reference.md#facedisplay).
+
 ## I/O Runtime Environment Requirements
 
 `palmimo_sdk`'s core is hardware-independent, but the execution host that drives real
@@ -425,3 +423,5 @@ I/O is assumed to be a Raspberry Pi by default, with the following prerequisites
 - **Serial permissions** — the execution user belongs to the `dialout` group
 - **Device naming** — a stable OpenRB-150 port name via `udev` (fixed so the number
   doesn't change across USB unplug/replug)
+
+AgentToolSet binds display schemas and prompt vocabulary to one connected catalog snapshot; see [Agent display vocabulary](../reference/api-reference.md#agent-display-vocabulary).

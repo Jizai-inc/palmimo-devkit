@@ -30,7 +30,8 @@ def _tracked_markdown_files() -> list[Path]:
         text=True,
         check=True,
     )
-    files = sorted(SOFTWARE_ROOT / line for line in result.stdout.splitlines() if line)
+    paths = (SOFTWARE_ROOT / line for line in result.stdout.splitlines() if line)
+    files = sorted(path for path in paths if path.is_file())
     assert files, "git ls-files found no tracked markdown files in this tree"
     return files
 

@@ -20,9 +20,9 @@ changes get merged.
 
 ## Scope: what lives here
 
-This repository is Palmimo's software stack — the `palmimo_sdk` core, the
-examples, the supported scripts, and their documentation — and it is where
-pull requests are accepted. The hardware design (electronics, CAD, assembly),
+This repository contains the `palmimo_sdk` core, supported scripts, and their
+documentation. Official app changes belong in [palmimo-apps](https://github.com/Jizai-inc/palmimo-apps).
+The hardware design (electronics, CAD, assembly),
 the display firmware, the maintainers' tuning benches, and the simulation
 stack live in a private internal repository today. The simulation robot model
 and learning environments are planned to open progressively (see
@@ -65,12 +65,7 @@ By participating you also agree to uphold our
 
 SDK work happens at the repository root — a **uv** workspace, so use `uv`,
 never `pip` or a bare `python`. The SDK core lives in `packages/palmimo_sdk`
-and is the workspace's only member. The demo apps and the agent runtime live
-under `examples/`, each as its own standalone uv project with its own
-`pyproject.toml`/`uv.lock` (depending on the published `palmimo-sdk` package,
-not this workspace's source) — see [examples/README.md](examples/README.md)
-for how to install and run one; the checks below cover the SDK core, not the
-examples. Follow the [installation guide](doc/guides/installation.md) for the
+and is the workspace's only member. Follow the [installation guide](doc/guides/installation.md) for the
 exact install commands, then add the dev dependencies:
 
 ```bash
@@ -89,10 +84,6 @@ uv run pytest                                  # whole workspace (SDK core + tes
 uv run pytest packages/palmimo_sdk/tests       # SDK only
 uv run pytest --cov                            # with a coverage report
 ```
-
-This workspace holds only the SDK core, so these commands do not run an
-example's own tests; run those from inside the example's own directory
-instead (see [examples/README.md](examples/README.md)).
 
 CI holds the whole-workspace run to a coverage floor, so a change that adds
 code without tests can pass locally and fail there. `--cov` locally reports the

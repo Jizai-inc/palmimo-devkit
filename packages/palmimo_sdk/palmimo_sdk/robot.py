@@ -65,6 +65,7 @@ import os
 import signal
 import threading
 import time
+import warnings
 from collections.abc import Callable, Generator, Iterable, Iterator, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -1018,17 +1019,17 @@ class Palmimo:
                         self._driver.disconnect()
                 finally:
                     _step(self._flush_recorder)
-                # Per-axis tuning tracking is connection-scoped (see connect()).
-                self._gesture_tuned = None
-                self._neck_gesture_tuned = False
-                # Nothing is left to watch once the driver is gone -- reflect that in
-                # neck_thermal_state immediately rather than leaving the last reading
-                # (possibly HOT) visible until the next step() polls. poll(None) also
-                # releases neck_lock_active (see thermal.py): there is no driver left
-                # to write a centering command to.
-                self._thermal.poll(None)
-                self._engine.neck_hold_center = False
-                self._leg_safety.reset()
+                    # Per-axis tuning tracking is connection-scoped (see connect()).
+                    self._gesture_tuned = None
+                    self._neck_gesture_tuned = False
+                    # Nothing is left to watch once the driver is gone -- reflect that in
+                    # neck_thermal_state immediately rather than leaving the last reading
+                    # (possibly HOT) visible until the next step() polls. poll(None) also
+                    # releases neck_lock_active (see thermal.py): there is no driver left
+                    # to write a centering command to.
+                    self._thermal.poll(None)
+                    self._engine.neck_hold_center = False
+                    self._leg_safety.reset()
             finally:
                 self._disconnecting = False
         if interrupt is not None:
@@ -2437,16 +2438,14 @@ class Palmimo:
     # ================================================================
 
     def set_expression(self, name: str, hold_ms: int = 0) -> str | None:
-        """Show a face expression on the attached display.
+        """Deprecated display alias; see API reference: Migration from 0.1.x.
 
-        *name* is case-insensitive; firmware aliases are resolved on-device.
-        ``hold_ms > 0`` auto-returns the face to IDLE after that many ms;
-        ``0`` (default) holds until the next expression. Returns the firmware
-        reply line, or ``None`` when no display is attached (a no-op, mirroring
-        :meth:`set_p_gain` with no driver).
+        Returns None if no display is attached; otherwise forwards the reply
+        and validation errors from FaceDisplay.set_expression().
         """
         if self._display is not None:
             return self._display.set_expression(name, hold_ms)
+        warnings.warn("set_expression() is deprecated; use display.play()", DeprecationWarning, stacklevel=2)
         return None
 
     # ================================================================
@@ -2708,17 +2707,21 @@ class Palmimo:
         if default_pv is None:
             default_pv = _WAVE_LEG_PV
 
-        # Release whatever the previous gesture applied.
+        # Release whatever the previous gesture applied. Each restore runs on
+        # its own, so one failed write cannot leave the others unrestored.
         if self._gesture_tuned is not None:
-            with contextlib.suppress(Exception):
-                kind = self._gesture_tuned[0]
-                if kind == "soft_return":
+            kind = self._gesture_tuned[0]
+            if kind == "soft_return":
+                with contextlib.suppress(Exception):
                     self._write_gain(tuner, None, motors=list(self._gesture_tuned[1]))
-                else:
-                    if kind == "wave":
-                        if has_iir:
+            else:
+                if kind == "wave":
+                    if has_iir:
+                        with contextlib.suppress(Exception):
                             tuner.set_iir(False)
+                    with contextlib.suppress(Exception):
                         self._write_gain(tuner, None)  # restore captured defaults
+                with contextlib.suppress(Exception):
                     tuner.set_profile_velocity_units(default_pv)
 
         # Apply the new gesture's tuning.

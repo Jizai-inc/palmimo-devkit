@@ -1,6 +1,5 @@
 # Publishes palmimo-sdk to PyPI via Trusted Publishing (OIDC -- no stored
-# token) when a maintainer publishes an SDK (`vX.Y.Z`) release. Catalog
-# (`examples-vX.Y.Z`) releases do not run this workflow. See
+# token) when a maintainer publishes an SDK (`vX.Y.Z`) release. See
 # doc/guides/releasing.md.
 #
 # A pre-release (a tag with a hyphen, e.g. v1.2.0-rc1) and a manual
@@ -71,7 +70,7 @@ jobs:
             exit 1
           fi
 
-      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           enable-cache: true
       - run: uv build --package palmimo-sdk --out-dir dist
@@ -119,7 +118,7 @@ jobs:
         with:
           name: dist
           path: dist
-      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
       - run: uv venv /tmp/smoke-venv
 
       # TestPyPI's index can lag behind a publish by tens of seconds.

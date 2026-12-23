@@ -31,9 +31,7 @@ def _classify(tag: str) -> subprocess.CompletedProcess:
     "tag, expected",
     [
         ("v1.2.3", "release"),
-        ("examples-v1.2.3", "release"),
         ("v1.2.3-rc1", "prerelease"),
-        ("examples-v1.2.3-rc10", "prerelease"),
     ],
 )
 def test_accepted_tag_is_classified(tag: str, expected: str) -> None:
@@ -48,7 +46,6 @@ def test_accepted_tag_is_classified(tag: str, expected: str) -> None:
         "1.2.3",  # missing v prefix
         "v1.2",  # not X.Y.Z
         "v1.2.3-beta1",  # hyphen suffix other than -rcN
-        "examples-1.2.3",  # missing the examples-v prefix's "v"
     ],
 )
 def test_rejected_tag_fails_with_nonzero_exit(tag: str) -> None:
