@@ -47,13 +47,14 @@ _ACCEL_RAMP_DIVISOR = 8
 # neck soft-release (which lowers the gain in RAM) can't linger on a soft reconnect.
 _DEFAULT_POSITION_P_GAIN = 900
 
-# Present_PWM through Present_Temperature spans 23 bytes; velocity and position
-# ride inside it without widening the request.
+# Present_PWM through Present_Temperature spans 23 bytes. Position_Trajectory
+# falls inside that span, so it adds no bytes to the sweep.
 TELEMETRY_REGISTERS = (
     "Present_PWM",
     "Present_Current",
     "Present_Velocity",
     "Present_Position",
+    "Position_Trajectory",
     "Present_Input_Voltage",
     "Present_Temperature",
 )
@@ -556,6 +557,7 @@ class DynamixelDriver(ServoDriver):
             pwm={n: v["Present_PWM"] / _DXL_PWM_UNITS_PER_PERCENT for n, v in sweep.values.items()},
             silent=sweep.silent,
             unreached=sweep.unreached,
+            position_trajectory={n: v["Position_Trajectory"] for n, v in sweep.values.items()},
         )
 
     def read_hardware_errors(self, motors: Sequence[str] | None = None) -> HardwareErrorRead:
