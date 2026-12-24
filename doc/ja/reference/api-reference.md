@@ -387,23 +387,30 @@ speaker = Speaker(SpeakerConfig(), engine=OpenAiEngine(voice="coral", speed=1.1)
 
 ## MicStream
 
-`palmimo_sdk.io.MicStream` は、バックグラウンドが所有する共有マイクキャプチャです。物理マイクを同時に開けるストリームは 1 つだけでも、複数の利用側（常時稼働する VAD、必要時の ASR キャプチャ、ノイズ除去など）が同じ生音声を必要とする場合に便利です。デバイスを一度開き、バックグラウンドスレッドで継続的に読み取り、各チャンクをすべての購読者へ配信します。デフォルトの形式は 16k / モノラル / int16 です。`sample_rate` は変更できますが、デフォルトの `processors`（`EchoCanceller`）は 16k 固定です。不一致はチャンクごとに黙って扱うのではなく、 `open()` 自体が拒否します（下表の `processors` 行を参照）。チャンクのデフォルトは 512 サンプルです（16k で 32 ms、Silero VAD v5 のウィンドウに一致）。 `palmimo-sdk[voice]` extra が必要です（`sounddevice` を `open()` 時に遅延インポートします）。
+`palmimo_sdk.io.MicStream` は、バックグラウンドが所有する共有マイクキャプチャです。物理マイクを同時に開けるストリームは 1 つだけでも、複数の利用側（常時稼働する VAD、必要時の ASR キャプチャ、ノイズ除去など）が同じ生音声を必要とする場合に便利です。デバイスを一度開き、バックグラウンドスレッドで継続的に読み取り、各チャンクをすべての購読者へ配信します。デフォルトの形式は 16k / モノラル / int16 です。`sample_rate` は変更できますが、デフォルトで使う `EchoCanceller` は 16k 固定です。不一致はチャンクごとに黙って扱うのではなく、 `open()` 自体が拒否します（下表の `processors` 行を参照）。チャンクのデフォルトは 512 サンプルです（16k で 32 ms、Silero VAD v5 のウィンドウに一致）。 `palmimo-sdk[voice]` extra が必要です（`sounddevice` を `open()` 時に遅延インポートします）。
 
-デフォルトの `processors` を使う場合、新しい環境での最初の `open()` には DTLN-AEC モデルの自動ダウンロードのため、ネットワーク接続も必要です（後述の `palmimo_sdk.audio.dtln.ensure_dtln_models` を参照）。オフラインで使うには、事前にオンラインで `ensure_dtln_models()` を一度呼んでモデルをローカルにキャッシュするか、モデルファイルを手動配置し、`processors=[EchoCanceller(model_dir=...)]` でそのディレクトリを渡してください。
+デフォルトの `processors` がエコーを除去する場合（後述）、新しい環境での最初の `open()` には DTLN-AEC モデルの自動ダウンロードのため、ネットワーク接続も必要です（後述の `palmimo_sdk.audio.dtln.ensure_dtln_models` を参照）。オフラインで使うには、事前にオンラインで `ensure_dtln_models()` を一度呼んでモデルをローカルにキャッシュするか、モデルファイルを手動配置し、`processors=[EchoCanceller(model_dir=...)]` でそのディレクトリを渡してください。
 
-デフォルトでは、各チャンクが購読者へ届く前にスピーカー音を除去します。 `processors` を自分で渡さなければ、`open()` は新しい `EchoCanceller` を構築します（後述の「palmimo_sdk.audio」を参照）。
+`sample_rate` 以上のレートで開けるマイクなら、ほかの設定なしで使えます。`processors` を自分で渡さない場合、各チャンクが購読者へ届く前にスピーカー音を除去するかどうかは、マイクによって決まります。
+
+| `device_name_hint` に一致する入力デバイス | デフォルトの動作 |
+|---|---|
+| 入力がちょうど 6 チャンネルのものがある | そのデバイスを、新しい `EchoCanceller` とともに開きます（後述の「palmimo_sdk.audio」を参照） |
+| ない | 最初に一致したデバイス、またはシステムのデフォルト入力を生音声で取り込み、警告をログに出力します |
 
 ```python
 from palmimo_sdk import MicStream
 
-stream = MicStream(device_key="respeaker")   # processors=[EchoCanceller()] by default
+stream = MicStream()
 stream.open()
 with stream.stream() as chunks:
-    for clean_chunk in chunks:
-        ...  # already echo-cancelled
+    for chunk in chunks:
+        ...  # echo-cancelled if the microphone has a loudspeaker loopback
 ```
 
-`EchoCanceller` には、スピーカーのループバックを追加チャンネルとして公開するキャプチャデバイスが必要です（ReSpeaker 系の XMOS アレイは標準で対応し、デフォルトは 6 チャンネルです）。チャンネル数が足りないデバイスでは `open()` が失敗します。代わりに `processors=[Denoiser()]`（GTCRN によるノイズ除去のみ、モノラル）か、 `processors=[]`（生音声）を渡してください。
+エコー除去がない場合、ロボット自身の声が音声に残ります。そのため、話しながら聞き取るアプリは、自分の声を拾うことがあります。
+
+`EchoCanceller` には、スピーカーのループバックを追加チャンネルとして公開するキャプチャデバイスが必要です（ReSpeaker 系の XMOS アレイは標準で対応し、デフォルトは 6 チャンネルです）。ただし、チャンネル数だけではループバックの有無を確かめられません。配置の異なる 6 チャンネルのデバイスでは、`processors=[]` か、チャンネル番号を指定した `EchoCanceller` を渡してください。`EchoCanceller` を自分で渡した場合、チャンネル数が足りないデバイスでは、生音声に切り替えずに `open()` が失敗します。`processors=[Denoiser()]`（GTCRN によるノイズ除去のみ、モノラル）は、どのマイクでも使えます。
 
 | コンストラクター引数 | デフォルト | 説明 |
 |------------------|---------|-------------|
@@ -413,12 +420,12 @@ with stream.stream() as chunks:
 | `device_name_hint` | `None` | 入力デバイス名に対する、大文字・小文字を区別しない部分文字列一致（例: `"ReSpeaker"`）。`None` ならデフォルトの入力デバイスを使います。 |
 | `device_key` | `"default"` | 同じ物理マイクを共有する `Microphone` と協調するための識別子です（後述）。 |
 | `input_stream_factory` | `None` | テスト用の差し替え箇所です。`None` なら実際の `sounddevice.InputStream` を遅延構築します。 |
-| `processors` | `None` | 配信前に各チャンクを順に通す `AudioProcessor` のチェーンです（WAV 入出力）。`None` は「デフォルトでエコー除去」を意味し、`open()` 時に新しい `EchoCanceller` を構築します。未処理の生音声には `processors=[]` を渡してください。プロセッサーが例外を送出すると、そのチャンクは未処理で配信せず、ログを残して破棄します。`sample_rate` 属性がストリーム自身の `sample_rate` と異なるプロセッサーや、チェーンの先頭以外で `capture_channels`（後述の `AudioProcessor` を参照）を宣言するプロセッサーは、デバイスに触れる前に `open()` が拒否します。 |
+| `processors` | `None` | 配信前に各チャンクを順に通す `AudioProcessor` のチェーンです（WAV 入出力）。`None` は「マイクが対応していればエコー除去」を意味します（前述）。未処理の生音声には `processors=[]` を渡してください。プロセッサーが例外を送出すると、そのチャンクは未処理で配信せず、ログを残して破棄します。`sample_rate` 属性がストリーム自身の `sample_rate` と異なるプロセッサーや、チェーンの先頭以外で `capture_channels`（後述の `AudioProcessor` を参照）を宣言するプロセッサーは、デバイスに触れる前に `open()` が拒否します。 |
 
 USB マイクには、16 kHz では開けないものがあります。その場合、`open()` はデバイスが受け付ける、より高いレートを試します。候補は、デバイスが報告するレート、48000 Hz、44100 Hz で、`sample_rate` の整数倍を優先します。選んだレートはログに出力します。音声は、プロセッサーの実行前に、チャンネルごとにローパスフィルターを通して `sample_rate` へ変換するため、後段の処理は変わりません。
 
 ```python
-mic = MicStream(device_name_hint="USB PnP", processors=[])
+mic = MicStream(device_name_hint="USB PnP")
 mic.open()
 mic.capture_rate  # 48 kHz 専用のマイクでは 48000。チャンクは 16 kHz のまま
 ```
@@ -462,7 +469,7 @@ mic.capture_rate  # 48 kHz 専用のマイクでは 48000。チャンクは 16 k
 | `wav_to_int16(wav) -> tuple[ndarray, sample_rate]` | モノラル / 16 ビットの WAV バイト列をデコードします。ステレオや 16 ビット以外の入力には `ValueError` を送出します。 |
 | `wav_to_int16_multi(wav) -> tuple[ndarray, sample_rate]` | 任意のチャンネル数の 16 ビット WAV バイト列を、`(frames, channels)` の ndarray へデコードします。 |
 
-`MicStream` は、デフォルトの `processors=[EchoCanceller()]` により、最初からエコーを除去した音声を提供します（前述の「MicStream」を参照）。`Microphone` のデフォルトは `processors=()`（生音声）で、明示的に `processors=[ClipDenoiser()]` を渡した場合だけノイズ除去します。これは `voice` extra なしでは依存関係を持たないという公開契約のためです。使うのは `Denoiser` ではなく `ClipDenoiser` です。`Microphone` は完了した録音ごとに `process()` を一度呼び、そこで `Denoiser` のストリーミングエンジンをフラッシュしないため、各録音の末尾が切れてしまいます。`Microphone` 向けには `EchoCanceller` も提供しません。状態を持つストリームと保証された参照チャンネルが必要ですが、`Microphone` のクリップキャプチャ経路はそれらを提供しないためです。
+`MicStream` は、デフォルトの `processors=None` により、スピーカーのループバックを持つマイクでは最初からエコーを除去した音声を提供します（前述の「MicStream」を参照）。`Microphone` のデフォルトは `processors=()`（生音声）で、明示的に `processors=[ClipDenoiser()]` を渡した場合だけノイズ除去します。これは `voice` extra なしでは依存関係を持たないという公開契約のためです。使うのは `Denoiser` ではなく `ClipDenoiser` です。`Microphone` は完了した録音ごとに `process()` を一度呼び、そこで `Denoiser` のストリーミングエンジンをフラッシュしないため、各録音の末尾が切れてしまいます。`Microphone` 向けには `EchoCanceller` も提供しません。状態を持つストリームと保証された参照チャンネルが必要ですが、`Microphone` のクリップキャプチャ経路はそれらを提供しないためです。
 
 ### 低レベル: SpeechDenoiser / StreamingDenoiser
 

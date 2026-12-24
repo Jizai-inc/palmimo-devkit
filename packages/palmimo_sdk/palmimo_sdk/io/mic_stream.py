@@ -10,8 +10,9 @@ opens the device exactly once, reads it continuously on a background thread,
 and fans each small chunk out to every :class:`Subscription`.
 
 Format matches the rest of the voice pipeline by default: 16k / mono / int16 —
-``sample_rate`` can be changed, but the default ``processors`` (an
-:class:`~palmimo_sdk.audio.aec.EchoCanceller`) is fixed at 16k, so
+``sample_rate`` can be changed, but the
+:class:`~palmimo_sdk.audio.aec.EchoCanceller` that the default ``processors``
+use where the microphone supports it is fixed at 16k, so
 :meth:`MicStream.open` fails fast with a clear error on a mismatch instead of
 every chunk silently failing to process on the background thread (see
 :meth:`MicStream.open`). A mic that does not open at ``sample_rate`` is opened
@@ -272,10 +273,13 @@ class MicStream:
         Chain each captured chunk is cascaded through (WAV in/out, see
         :class:`~palmimo_sdk.audio.processor.AudioProcessor`) before it is
         dispatched to subscribers, in order. ``None`` (the default) means
-        "echo-cancel by default": a fresh
-        :class:`~palmimo_sdk.audio.aec.EchoCanceller` is built at
+        "echo-cancel where the microphone allows it": if an input device
+        matching *device_name_hint* has exactly the channel count of
+        :class:`~palmimo_sdk.audio.aec.EchoCanceller`'s default layout, that
+        device is used with a fresh canceller, built at
         :meth:`open` time — one instance per open generation, matching the
-        per-generation ``stream``/``stop`` discipline below. Pass
+        per-generation ``stream``/``stop`` discipline below. Any other
+        microphone is captured raw, with a warning. Pass
         ``processors=[]`` explicitly for raw, unprocessed audio. A processor
         that raises is logged and its chunk is discarded (not dispatched
         unprocessed); a processor whose output is empty simply means nothing
@@ -344,7 +348,7 @@ class MicStream:
 
         Resolves this generation's ``processors`` chain (see the
         ``processors`` parameter) BEFORE taking ``_lifecycle_lock`` — a
-        ``None`` default builds a fresh
+        ``None`` default can build a fresh
         :class:`~palmimo_sdk.audio.aec.EchoCanceller`, which can auto-download
         a model and block for up to that call's own timeout (tens of
         seconds); holding the lifecycle lock for that whole time would block
@@ -400,8 +404,6 @@ class MicStream:
         required_by: str | None = None
         if processors:
             required_by = type(processors[0]).__name__
-            if self._processors_arg is None:
-                required_by = f"{required_by}, the default processor"
         with self._lifecycle_lock:
             if self._opened:
                 return
@@ -464,8 +466,9 @@ class MicStream:
     def _resolve_processors(self) -> Sequence[AudioProcessor]:
         """Resolve this open generation's processor chain.
 
-        ``processors=None`` (the constructor default) means "echo-cancel by
-        default": a fresh :class:`~palmimo_sdk.audio.aec.EchoCanceller` is
+        ``processors=None`` (the constructor default) means "echo-cancel where
+        the microphone allows it" (see :meth:`_default_processors`): a fresh
+        :class:`~palmimo_sdk.audio.aec.EchoCanceller` is
         built here — lazily imported so ``import palmimo_sdk`` / ``import
         palmimo_sdk.io`` stay dependency-free without the ``voice`` extra, and
         freshly constructed every :meth:`open` (a stateful processor belongs
@@ -486,9 +489,7 @@ class MicStream:
         """
         processors = self._processors_arg
         if processors is None:
-            from ..audio.aec import EchoCanceller  # lazy: keeps `import palmimo_sdk` dependency-free
-
-            processors = (EchoCanceller(),)
+            processors = self._default_processors()
         for processor in processors:
             processor_rate = getattr(processor, "sample_rate", None)
             if processor_rate is not None and processor_rate != self.sample_rate:
@@ -498,6 +499,30 @@ class MicStream:
                     f"{self.sample_rate} Hz"
                 )
         return processors
+
+    def _default_processors(self) -> Sequence[AudioProcessor]:
+        """Echo-cancel if a matching device has the canceller's layout, else capture raw.
+
+        The channel count must match exactly: ALSA plugins and sound servers
+        advertise far more channels than the microphone behind them has, and
+        copy its signal into every one. Cancelling against such a copy would
+        erase the voice.
+        """
+        from ..audio.aec import DEFAULT_CHANNELS, EchoCanceller  # lazy: keeps `import palmimo_sdk` dependency-free
+
+        if self._input_stream_factory is None:
+            import sounddevice as sd  # lazy: keeps `import palmimo_sdk` dependency-free
+
+            if not _has_input_with_channels(sd, self.device_name_hint, DEFAULT_CHANNELS):
+                self._log.warning(
+                    "No %d-channel microphone with a loudspeaker loopback%s: capturing without echo "
+                    "cancellation, so the robot's own voice stays in the audio. Pass processors=[] to "
+                    "choose this explicitly",
+                    DEFAULT_CHANNELS,
+                    f" matches {self.device_name_hint!r}" if self.device_name_hint else " found",
+                )
+                return ()
+        return (EchoCanceller(),)
 
     def _capture_channels(self, processors: Sequence[AudioProcessor]) -> int:
         """Resolve the device channel count this ``processors`` chain requires.
@@ -1001,6 +1026,18 @@ def _describe_input(sd: Any, device: int | None) -> tuple[str, int | None]:
         return "the input device", None
 
 
+def _matches_hint(device: Any, hint: str | None) -> bool:
+    return not hint or hint.lower() in str(device.get("name", "")).lower()
+
+
+def _has_input_with_channels(sd: Any, hint: str | None, channels: int) -> bool:
+    try:
+        devices = sd.query_devices()
+    except Exception:
+        return False
+    return any(_matches_hint(dev, hint) and dev.get("max_input_channels", 0) == channels for dev in devices)
+
+
 def _resolve_device(
     sd: Any,
     hint: str | None,
@@ -1020,7 +1057,9 @@ def _resolve_device(
     least that many input channels — a hint match alone isn't enough when the
     first processor in the chain (e.g. a 6-channel
     :class:`~palmimo_sdk.audio.aec.EchoCanceller`) needs more than the device
-    it happens to match actually has.
+    it happens to match actually has. Among those, a device with exactly
+    *min_channels* wins over an earlier one with more, which may be a virtual
+    device rather than the microphone array itself.
 
     When *min_channels* is greater than 1 and no device satisfies both the
     hint and the channel requirement, this raises instead of silently falling
@@ -1044,21 +1083,23 @@ def _resolve_device(
         RuntimeError: *min_channels* is greater than 1 and no device
             satisfies both the hint and the channel requirement.
     """
-    hint_low = None if not hint else hint.lower()
     try:
         devices = sd.query_devices()
     except Exception as exc:
         log.warning("sounddevice.query_devices() failed, using the default input: %s", exc)
         return None
-    if hint_low is None and min_channels <= 1:
+    if not hint and min_channels <= 1:
         return None
-    for idx, dev in enumerate(devices):
-        name = str(dev.get("name", ""))
-        if hint_low is not None and hint_low not in name.lower():
-            continue
-        if dev.get("max_input_channels", 0) < max(min_channels, 1):
-            continue
-        log.info("Selected input device [%d] %s", idx, name)
+    candidates = [
+        (idx, dev)
+        for idx, dev in enumerate(devices)
+        if _matches_hint(dev, hint) and dev.get("max_input_channels", 0) >= max(min_channels, 1)
+    ]
+    if min_channels > 1:
+        candidates.sort(key=lambda candidate: candidate[1]["max_input_channels"] != min_channels)
+    if candidates:
+        idx, dev = candidates[0]
+        log.info("Selected input device [%d] %s", idx, dev.get("name", ""))
         return idx
     if min_channels > 1:
         remedy = "pass processors=[Denoiser()] for noise-only or processors=[] for raw capture"

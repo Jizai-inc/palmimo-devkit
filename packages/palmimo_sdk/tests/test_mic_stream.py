@@ -1140,6 +1140,74 @@ def test_open_does_not_try_other_rates_when_the_device_is_busy(monkeypatch: pyte
     assert device.tried == [16000]
 
 
+class _FakeInputDevices:
+    """``sounddevice`` stand-in listing *devices*; records the device index and channels opened."""
+
+    def __init__(self, *devices: tuple[str, int]) -> None:
+        self.devices = [{"name": name, "max_input_channels": channels} for name, channels in devices]
+        self.opened: list[tuple[int | None, int]] = []
+
+    def InputStream(self, *, device: int | None, channels: int, **kwargs: Any) -> _FakeInputStream:  # noqa: N802
+        self.opened.append((device, channels))
+        return _FakeInputStream(channels=channels, device=device, **kwargs)
+
+    def query_devices(self) -> list[dict[str, Any]]:
+        return self.devices
+
+
+class _FakeSixChannelCanceller:
+    sample_rate = 16000
+    capture_channels = 6
+
+    def process(self, wav: bytes) -> bytes:
+        return wav
+
+
+@pytest.mark.parametrize(
+    ("devices", "hint"),
+    [
+        ([("USB PnP Audio Device", 1)], None),
+        ([("USB PnP Audio Device", 1), ("default", 128)], None),
+        ([("USB Interface", 8)], None),
+        ([("ReSpeaker 4 Mic Array", 6), ("USB PnP Audio Device", 1)], "usb pnp"),
+    ],
+)
+def test_default_processors_capture_raw_when_no_matching_device_has_the_canceller_layout(
+    devices: list[tuple[str, int]],
+    hint: str | None,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    def _unwanted_canceller() -> None:
+        raise AssertionError("must not build (and download) an EchoCanceller")
+
+    sd = _FakeInputDevices(*devices)
+    monkeypatch.setitem(sys.modules, "sounddevice", sd)
+    monkeypatch.setattr("palmimo_sdk.audio.aec.EchoCanceller", _unwanted_canceller)
+    ms = MicStream(device_key="k-default-raw", device_name_hint=hint)
+
+    with caplog.at_level(logging.WARNING):
+        ms.open()
+    ms.close()
+
+    assert sd.opened == [(None if hint is None else 1, 1)]
+    assert "without echo cancellation" in caplog.text
+
+
+def test_default_processors_cancel_echo_on_the_device_with_the_canceller_layout(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    sd = _FakeInputDevices(("USB PnP Audio Device", 1), ("default", 128), ("ReSpeaker 4 Mic Array", 6))
+    monkeypatch.setitem(sys.modules, "sounddevice", sd)
+    monkeypatch.setattr("palmimo_sdk.audio.aec.EchoCanceller", _FakeSixChannelCanceller)
+    ms = MicStream(device_key="k-default-aec")
+
+    ms.open()
+    ms.close()
+
+    assert sd.opened == [(2, 6)]
+
+
 # ----------------------------------------------------------------------
 # _resolve_device — hint matching against sd.query_devices()
 # ----------------------------------------------------------------------

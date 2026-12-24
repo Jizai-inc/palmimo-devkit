@@ -105,7 +105,8 @@ public controls and file format.
   `capture_channels` convention). `Denoiser` wraps `StreamingDenoiser` behind that
   contract; `EchoCanceller` (in `aec.py`) wraps `GatedDtlnCanceller` the same way,
   consuming a multi-channel WAV (microphone + loudspeaker reference) and producing
-  mono. `MicStream` defaults to `processors=[EchoCanceller()]` (`[]` for raw audio)
+  mono. `MicStream` uses an `EchoCanceller` by default when the microphone has its
+  channel layout, and captures raw audio otherwise (`processors=[]` for always raw)
 - **The facade bundles peripherals**: peripherals are owned symmetrically with the
   driver by the facade, as `Palmimo(display=..., speaker=..., camera=..., mic=...)`;
   `connect()` / `disconnect()` open and close them together with the servo bus —
