@@ -16,13 +16,17 @@ from .dtln import DEFAULT_SIZE, FAR_END_SILENCE_DB, HANGOVER_HOPS
 from .processor import int16_to_wav, wav_to_int16_multi
 
 
+#: Channel count of the capture layout :class:`EchoCanceller` defaults to.
+DEFAULT_CHANNELS = 6
+
+
 class EchoCanceller:
     """:class:`~palmimo_sdk.audio.processor.AudioProcessor` implementation: DTLN-AEC.
 
     Cancels the loudspeaker only: servo/motor noise has no reference channel
     and passes through untouched. This processor requires a capture device
     that exposes the loudspeaker loopback as an extra channel — ReSpeaker-family
-    XMOS arrays do this natively. On a device without enough channels,
+    XMOS arrays do this natively. Passed explicitly on a device without enough channels,
     :meth:`~palmimo_sdk.io.mic_stream.MicStream.open` fails; the remedy is
     ``processors=[Denoiser()]`` (GTCRN noise-only) or ``processors=[]`` (raw).
 
@@ -46,7 +50,7 @@ class EchoCanceller:
         model_dir: str | None = None,
         *,
         size: int = DEFAULT_SIZE,
-        channels: int = 6,
+        channels: int = DEFAULT_CHANNELS,
         near_channel: int = 1,
         reference_channel: int = 5,
         far_end_silence_db: float = FAR_END_SILENCE_DB,

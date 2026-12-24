@@ -800,39 +800,49 @@ useful when several consumers (an always-on VAD, an on-demand ASR capture, a
 denoiser, ...) need the same raw audio but a physical mic can only be opened
 by one stream at a time. It opens the device once, reads it continuously on a
 background thread, and fans each chunk out to every subscriber. Format
-defaults to 16k / mono / int16; `sample_rate` can be changed, but the default
-`processors` (an `EchoCanceller`) is fixed at 16k — a mismatch is rejected in
+defaults to 16k / mono / int16; `sample_rate` can be changed, but the
+`EchoCanceller` used by default is fixed at 16k — a mismatch is rejected in
 `open()` itself (see the `processors` row below), not silently on every
 chunk. Chunks default to 512 samples (32 ms at 16k, matching Silero VAD v5's
 window). Requires the `palmimo-sdk[voice]` extra (`sounddevice`,
 lazy-imported at `open()`).
 
-The default `processors` also means the first `open()` in a fresh environment
-needs network access, to auto-download the DTLN-AEC model (see
+When the default `processors` cancel echo (see below), the first `open()` in a
+fresh environment needs network access, to auto-download the DTLN-AEC model (see
 `palmimo_sdk.audio.dtln.ensure_dtln_models` below). For offline operation,
 either call `ensure_dtln_models()` once ahead of time (while online) so the
 model is cached locally, or place the model files manually and pass their
 directory via `processors=[EchoCanceller(model_dir=...)]`.
 
-By default every chunk has the loudspeaker cancelled out before it reaches
-subscribers — `open()` builds a fresh `EchoCanceller` (see "palmimo_sdk.audio"
-below) unless you pass `processors` yourself:
+A microphone that opens at `sample_rate` or above needs no further settings. Whether the
+loudspeaker is cancelled out before chunks reach subscribers depends on the
+microphone, unless you pass `processors` yourself:
+
+| Input device matching `device_name_hint` | Default behaviour |
+|---|---|
+| One has exactly 6 input channels | That device is opened with a fresh `EchoCanceller` (see "palmimo_sdk.audio" below) |
+| None has | The first match, or the system's default input, is captured raw, and a warning is logged |
 
 ```python
 from palmimo_sdk import MicStream
 
-stream = MicStream(device_key="respeaker")   # processors=[EchoCanceller()] by default
+stream = MicStream()
 stream.open()
 with stream.stream() as chunks:
-    for clean_chunk in chunks:
-        ...  # already echo-cancelled
+    for chunk in chunks:
+        ...  # echo-cancelled if the microphone has a loudspeaker loopback
 ```
+
+Without echo cancellation the robot's own voice stays in the audio, so an app
+that listens while it speaks can hear itself.
 
 `EchoCanceller` requires a capture device that exposes the loudspeaker
 loopback as an extra channel (ReSpeaker-family XMOS arrays do this natively —
-6 channels by default). On a device without enough channels, `open()` fails;
-pass `processors=[Denoiser()]` (GTCRN noise-only, mono) or `processors=[]`
-(raw) instead.
+6 channels by default). A channel count cannot prove that: for a 6-channel
+device with another layout, pass `processors=[]`, or an `EchoCanceller` with its
+channel numbers. If you pass an `EchoCanceller` yourself, `open()` fails on a
+device without enough channels rather than capturing raw. `processors=[Denoiser()]`
+(GTCRN noise-only, mono) works with any microphone.
 
 | Constructor arg | Default | Description |
 |------------------|---------|-------------|
@@ -842,7 +852,7 @@ pass `processors=[Denoiser()]` (GTCRN noise-only, mono) or `processors=[]`
 | `device_name_hint` | `None` | Case-insensitive substring match against input device names (e.g. `"ReSpeaker"`); `None` uses the default input device |
 | `device_key` | `"default"` | Identity used to coordinate with a `Microphone` sharing the same physical mic (see below) |
 | `input_stream_factory` | `None` | Test seam; `None` lazily builds a real `sounddevice.InputStream` |
-| `processors` | `None` | Chain of `AudioProcessor` each chunk is cascaded through before dispatch (WAV in/out, in order). `None` means "echo-cancel by default" — a fresh `EchoCanceller` is built at `open()`. Pass `processors=[]` for raw, unprocessed audio. A processor that raises has its chunk discarded (logged), not dispatched unprocessed. `open()` rejects (before touching the device) any processor whose `sample_rate` attribute disagrees with this stream's own `sample_rate`, or whose `capture_channels` (see `AudioProcessor` below) is declared by anything but the first processor in the chain |
+| `processors` | `None` | Chain of `AudioProcessor` each chunk is cascaded through before dispatch (WAV in/out, in order). `None` means "echo-cancel where the microphone allows it" (see above). Pass `processors=[]` for raw, unprocessed audio. A processor that raises has its chunk discarded (logged), not dispatched unprocessed. `open()` rejects (before touching the device) any processor whose `sample_rate` attribute disagrees with this stream's own `sample_rate`, or whose `capture_channels` (see `AudioProcessor` below) is declared by anything but the first processor in the chain |
 
 Some USB mics do not open at 16 kHz. `open()` then tries a higher rate the
 device accepts, starting with the one it reports, 48000, and 44100 Hz (integer
@@ -851,7 +861,7 @@ low-pass filtered and resampled to `sample_rate`, per channel, before the
 processors run, so nothing downstream changes:
 
 ```python
-mic = MicStream(device_name_hint="USB PnP", processors=[])
+mic = MicStream(device_name_hint="USB PnP")
 mic.open()
 mic.capture_rate  # 48000 on a 48 kHz-only mic; chunks are still 16 kHz
 ```
@@ -928,8 +938,9 @@ out", not "N frames in, N frames out". Any number can be cascaded in order
 | `wav_to_int16(wav) -> tuple[ndarray, sample_rate]` | Decode mono/16-bit WAV bytes; raises `ValueError` for stereo / non-16-bit input |
 | `wav_to_int16_multi(wav) -> tuple[ndarray, sample_rate]` | Decode 16-bit WAV bytes of any channel count to a `(frames, channels)` ndarray |
 
-`MicStream`'s default `processors=[EchoCanceller()]` is what gives you
-echo-cancelled audio out of the box (see "MicStream" above); `Microphone`
+`MicStream`'s default `processors=None` is what gives you
+echo-cancelled audio out of the box on a microphone with a loudspeaker
+loopback (see "MicStream" above); `Microphone`
 defaults to `processors=()` (raw) and denoises only if you pass
 `processors=[ClipDenoiser()]` explicitly (its public contract is to stay
 dependency-free without the `voice` extra) — `ClipDenoiser`, not `Denoiser`:
