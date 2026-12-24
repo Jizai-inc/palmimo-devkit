@@ -838,26 +838,28 @@ pass `processors=[Denoiser()]` (GTCRN noise-only, mono) or `processors=[]`
 |------------------|---------|-------------|
 | `sample_rate` | 16000 | Rate in Hz that processors, subscribers, and `record()` receive |
 | `blocksize` | 512 | Samples per chunk at `sample_rate` |
-| `capture_rate` | `None` | Rate in Hz the device is opened at; `None` means `sample_rate`. See below |
+| `capture_rate` | `None` | Rate in Hz the device is opened at; `None` tries `sample_rate`, then higher rates if the device rejects it. See below |
 | `device_name_hint` | `None` | Case-insensitive substring match against input device names (e.g. `"ReSpeaker"`); `None` uses the default input device |
 | `device_key` | `"default"` | Identity used to coordinate with a `Microphone` sharing the same physical mic (see below) |
 | `input_stream_factory` | `None` | Test seam; `None` lazily builds a real `sounddevice.InputStream` |
 | `processors` | `None` | Chain of `AudioProcessor` each chunk is cascaded through before dispatch (WAV in/out, in order). `None` means "echo-cancel by default" — a fresh `EchoCanceller` is built at `open()`. Pass `processors=[]` for raw, unprocessed audio. A processor that raises has its chunk discarded (logged), not dispatched unprocessed. `open()` rejects (before touching the device) any processor whose `sample_rate` attribute disagrees with this stream's own `sample_rate`, or whose `capture_channels` (see `AudioProcessor` below) is declared by anything but the first processor in the chain |
 
-Some USB mics open only at their native rate. Set `capture_rate` to that rate
-and the stream is low-pass filtered and decimated to `sample_rate`, per channel,
-before the processors run:
+Some USB mics do not open at 16 kHz. `open()` then tries a higher rate the
+device accepts, starting with the one it reports, 48000, and 44100 Hz (integer
+multiples of `sample_rate` first), and logs the rate it settled on. The audio is
+low-pass filtered and resampled to `sample_rate`, per channel, before the
+processors run, so nothing downstream changes:
 
 ```python
-mic = MicStream(device_name_hint="USB PnP", capture_rate=48000, processors=[])
+mic = MicStream(device_name_hint="USB PnP", processors=[])
+mic.open()
+mic.capture_rate  # 48000 on a 48 kHz-only mic; chunks are still 16 kHz
 ```
 
-`capture_rate` must be a positive integer multiple of `sample_rate` (48000 or
-96000 for 16000; 44100 is not supported), otherwise the constructor raises
-`ValueError`. The rate is never probed: if the device rejects it, `open()`
-fails with an error naming the rate the device reports. That rate is the
-device's default, not necessarily the only one it supports: a mic that reports
-44100 may still open at 48000.
+Pass `capture_rate=` to fix the rate instead: it is then the only one tried, and
+`open()` fails if the device rejects it. It must be an integer of at least
+`sample_rate`, otherwise the constructor raises `ValueError`. A device that opens
+only below `sample_rate` is not supported.
 
 With `processors` in play, a dispatched chunk's length no longer matches
 `blocksize` — a processor (e.g. `EchoCanceller` / `Denoiser`, which buffer

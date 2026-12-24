@@ -16,7 +16,6 @@ import time
 import wave
 from collections.abc import Callable, Iterator
 from io import BytesIO
-from types import SimpleNamespace
 from typing import Any
 
 import numpy as np
@@ -25,7 +24,7 @@ import pytest
 from palmimo_sdk.audio.processor import int16_to_wav, wav_to_int16, wav_to_int16_multi
 from palmimo_sdk.io import _mic_registry
 from palmimo_sdk.io import mic_stream as mic_stream_module
-from palmimo_sdk.io.mic_stream import MicStream, Subscription, _Decimator
+from palmimo_sdk.io.mic_stream import MicStream, Subscription, _Resampler
 
 
 # ----------------------------------------------------------------------
@@ -975,9 +974,9 @@ def test_capture_rate_resampling_attenuates_content_above_output_nyquist(hz: int
     assert np.abs(out[100:]).max() < 10  # under -60 dB of the 10000 input peak
 
 
-@pytest.mark.parametrize("capture_rate", [44100, 8000, 0, -16000])
-def test_constructor_rejects_capture_rate_when_not_a_multiple_of_sample_rate(capture_rate: int) -> None:
-    with pytest.raises(ValueError, match="integer multiple"):
+@pytest.mark.parametrize("capture_rate", [8000, 0, -16000])
+def test_constructor_rejects_capture_rate_when_below_sample_rate(capture_rate: int) -> None:
+    with pytest.raises(ValueError, match="at least sample_rate"):
         MicStream(capture_rate=capture_rate)
 
 
@@ -1008,49 +1007,137 @@ def test_open_checks_processor_rate_against_sample_rate_when_capture_rate_differ
 def test_capture_rate_resampling_keeps_channels_apart() -> None:
     left, right = _tone(1000, 4800, 48000), _tone(3000, 4800, 48000)
 
-    both = _Decimator(3, 2).feed(np.stack((left, right), axis=1))
+    both = _Resampler(48000, 16000, 2).feed(np.stack((left, right), axis=1))
 
-    assert np.array_equal(both[:, 0], _Decimator(3, 1).feed(left[:, None])[:, 0])
-    assert np.array_equal(both[:, 1], _Decimator(3, 1).feed(right[:, None])[:, 0])
+    assert np.array_equal(both[:, 0], _Resampler(48000, 16000, 1).feed(left[:, None])[:, 0])
+    assert np.array_equal(both[:, 1], _Resampler(48000, 16000, 1).feed(right[:, None])[:, 0])
 
 
-def _fail_to_open(monkeypatch: pytest.MonkeyPatch, error: Exception, reported_rate: float) -> str:
-    def input_stream(**_kwargs: object) -> None:
-        raise error
+def _resample_44100(tone: np.ndarray) -> np.ndarray:
+    """Resample *tone* the way the capture thread does: just enough input for each 512-sample chunk."""
+    resampler = _Resampler(44100, 16000, 1)
+    chunks: list[np.ndarray] = []
+    while (frames := resampler.frames_for(512)) <= len(tone):
+        chunks.append(resampler.feed(tone[:frames, None]))
+        tone = tone[frames:]
+    assert {len(chunk) for chunk in chunks} == {512}
+    return np.concatenate(chunks)[:, 0]
 
-    device = {"name": "USB PnP Audio Device", "default_samplerate": reported_rate}
-    fake_sd = SimpleNamespace(InputStream=input_stream, query_devices=lambda *_args: device)
-    monkeypatch.setitem(sys.modules, "sounddevice", fake_sd)
-    with pytest.raises(RuntimeError) as excinfo:
-        MicStream(device_key="k-rs-invalid", processors=[]).open()
-    return str(excinfo.value)
+
+def test_resampling_from_44100_keeps_pitch_level_and_chunk_size() -> None:
+    out = _resample_44100(_tone(1000, 44100, 44100))[512:8512]  # 8000 samples = 500 whole cycles
+
+    spectrum = np.abs(np.fft.rfft(out)) / (len(out) / 2)
+    assert np.argmax(spectrum) == 500
+    assert spectrum[500] == pytest.approx(10000, rel=0.01)
+    residual = np.delete(spectrum, 500)
+    assert residual.max() < 10  # under -60 dB of the tone
+
+
+@pytest.mark.parametrize("hz", [9000, 12000, 20000])
+def test_resampling_from_44100_attenuates_content_above_output_nyquist(hz: int) -> None:
+    out = _resample_44100(_tone(hz, 44100, 44100))
+
+    assert np.abs(out[512:]).max() < 10
+
+
+def test_resampling_from_44100_matches_one_piece_when_blocks_are_irregular() -> None:
+    tone = _tone(1000, 4410, 44100)[:, None]
+    whole = _Resampler(44100, 16000, 1).feed(tone)
+    split = _Resampler(44100, 16000, 1)
+
+    pieces = [split.feed(block) for block in np.split(tone, np.cumsum([1, 1411, 1, 2, 1000, 3]))]
+
+    assert len(whole) == 1600
+    assert np.array_equal(np.concatenate(pieces), whole)
+
+
+class _FakeInputDevice:
+    """``sounddevice`` stand-in whose one input device opens only at *accepted* rates."""
+
+    def __init__(self, accepted: set[int], reported: float) -> None:
+        self.accepted = accepted
+        self.info = {"name": "USB PnP Audio Device", "default_samplerate": reported}
+        self.tried: list[int] = []
+        self.error = Exception("Error opening InputStream: Invalid sample rate [PaErrorCode -9997]", -9997)
+
+    def InputStream(self, *, samplerate: int, **kwargs: Any) -> _FakeInputStream:  # noqa: N802
+        self.tried.append(samplerate)
+        if samplerate not in self.accepted:
+            raise self.error
+        return _FakeInputStream(samplerate, **kwargs)
+
+    def query_devices(self, *_args: object) -> dict[str, object]:
+        return self.info
 
 
 @pytest.mark.parametrize(
-    ("reported_rate", "advice"),
+    ("accepted", "reported", "tried"),
     [
-        (48000.0, "Pass capture_rate=48000 to capture at 48000 Hz"),
-        (44100.0, "the device may also support capture_rate=48000"),
+        ({16000, 48000}, 48000.0, [16000]),
+        ({48000}, 48000.0, [16000, 48000]),
+        ({44100, 48000}, 44100.0, [16000, 48000]),
+        ({44100}, 44100.0, [16000, 48000, 44100]),
+        ({96000}, 96000.0, [16000, 96000]),
     ],
 )
-def test_open_error_names_reported_rate_and_capture_rate_when_rate_is_invalid(
-    reported_rate: float, advice: str, monkeypatch: pytest.MonkeyPatch
+def test_open_picks_a_rate_the_device_accepts_when_capture_rate_is_unset(
+    accepted: set[int], reported: float, tried: list[int], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    error = Exception("Error opening InputStream: Invalid sample rate [PaErrorCode -9997]", -9997)
+    device = _FakeInputDevice(accepted, reported)
+    monkeypatch.setitem(sys.modules, "sounddevice", device)
+    ms = MicStream(device_key="k-rs-auto", processors=[])
 
-    message = _fail_to_open(monkeypatch, error, reported_rate)
+    ms.open()
+    ms.close()
 
-    assert f"'USB PnP Audio Device' at 16000 Hz (the device reports {reported_rate:.0f} Hz)" in message
-    assert advice in message
+    assert device.tried == tried
+    assert ms.capture_rate == tried[-1]
 
 
-def test_open_error_does_not_blame_the_rate_when_the_device_is_busy(monkeypatch: pytest.MonkeyPatch) -> None:
-    error = Exception("Error opening InputStream: Device unavailable [PaErrorCode -9985]", -9985)
+def test_open_starts_from_sample_rate_again_when_reopened(monkeypatch: pytest.MonkeyPatch) -> None:
+    device = _FakeInputDevice({48000}, 48000.0)
+    monkeypatch.setitem(sys.modules, "sounddevice", device)
+    ms = MicStream(device_key="k-rs-reopen", processors=[])
+    ms.open()
+    ms.close()
+    device.accepted = {16000}
 
-    message = _fail_to_open(monkeypatch, error, 48000.0)
+    ms.open()
+    ms.close()
 
-    assert "Device unavailable" in message
-    assert "capture_rate" not in message
+    assert ms.capture_rate == 16000
+
+
+def test_open_tries_only_the_given_capture_rate(monkeypatch: pytest.MonkeyPatch) -> None:
+    device = _FakeInputDevice({48000}, 48000.0)
+    monkeypatch.setitem(sys.modules, "sounddevice", device)
+
+    with pytest.raises(RuntimeError) as excinfo:
+        MicStream(device_key="k-rs-fixed", capture_rate=44100, processors=[]).open()
+
+    assert device.tried == [44100]
+    assert "'USB PnP Audio Device' at 44100 Hz (the device reports 48000 Hz)" in str(excinfo.value)
+    assert "Leave capture_rate unset" in str(excinfo.value)
+
+
+def test_open_error_names_every_rate_tried_when_none_is_accepted(monkeypatch: pytest.MonkeyPatch) -> None:
+    device = _FakeInputDevice({8000}, 8000.0)
+    monkeypatch.setitem(sys.modules, "sounddevice", device)
+
+    with pytest.raises(RuntimeError, match=r"at 16000 or 48000 or 44100 Hz \(the device reports 8000 Hz\)"):
+        MicStream(device_key="k-rs-none", processors=[]).open()
+
+
+def test_open_does_not_try_other_rates_when_the_device_is_busy(monkeypatch: pytest.MonkeyPatch) -> None:
+    device = _FakeInputDevice(set(), 48000.0)
+    device.error = Exception("Error opening InputStream: Device unavailable [PaErrorCode -9985]", -9985)
+    monkeypatch.setitem(sys.modules, "sounddevice", device)
+
+    with pytest.raises(RuntimeError, match="Device unavailable"):
+        MicStream(device_key="k-rs-busy", processors=[]).open()
+
+    assert device.tried == [16000]
 
 
 # ----------------------------------------------------------------------

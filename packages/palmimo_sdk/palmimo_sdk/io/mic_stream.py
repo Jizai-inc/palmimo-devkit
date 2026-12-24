@@ -14,9 +14,9 @@ Format matches the rest of the voice pipeline by default: 16k / mono / int16 —
 :class:`~palmimo_sdk.audio.aec.EchoCanceller`) is fixed at 16k, so
 :meth:`MicStream.open` fails fast with a clear error on a mismatch instead of
 every chunk silently failing to process on the background thread (see
-:meth:`MicStream.open`). A mic that only opens at a higher rate is opened at
-``capture_rate`` and resampled to ``sample_rate`` before anything else sees
-it. Chunking at
+:meth:`MicStream.open`). A mic that does not open at ``sample_rate`` is opened
+at a higher rate it accepts and resampled to ``sample_rate`` before anything
+else sees it. Chunking at
 ``BLOCKSIZE`` (512 samples = 32 ms at 16k) matches Silero VAD v5's window, so a
 VAD consumer needs no internal buffering — but only when no ``processors`` are
 in the way (see :class:`MicStream`'s ``processors`` parameter): a processor
@@ -41,6 +41,7 @@ from __future__ import annotations
 
 import contextlib
 import logging
+import math
 import queue
 import threading
 import time
@@ -68,9 +69,9 @@ _FIR_TAPS_PER_RATIO = 42
 _FIR_CUTOFF = 0.45
 _FIR_KAISER_BETA = 8.0
 
-#: Suggested when the reported rate is unusable: ALSA devices report 44100
-#: whenever they support it, even if they support this one too.
-_COMMON_CAPTURE_RATE = 48000
+#: Tried besides the rate a device reports, which is only its default: ALSA
+#: devices report 44100 whenever they support it, even if they support 48000 too.
+_COMMON_CAPTURE_RATES = (48000, 44100)
 
 #: PortAudio's ``paInvalidSampleRate``.
 _PA_INVALID_SAMPLE_RATE = -9997
@@ -180,19 +181,33 @@ class Subscription:
         self.close()
 
 
-class _Decimator:
-    """Stateful low-pass and decimation of ``(frames, channels)`` int16 blocks of any length."""
+class _Resampler:
+    """Stateful low-pass and downsampling of ``(frames, channels)`` int16 blocks of any length.
 
-    def __init__(self, ratio: int, channels: int) -> None:
+    A polyphase FIR: output sample *n* falls ``n * down / up`` input samples
+    after the first, and ``up`` phases cover every fraction that can occur.
+    """
+
+    def __init__(self, capture_rate: int, sample_rate: int, channels: int) -> None:
         import numpy as np  # lazy: keeps `import palmimo_sdk` dependency-free
 
-        length = _FIR_TAPS_PER_RATIO * ratio + 1
-        offsets = np.arange(length) - (length - 1) / 2
-        taps = np.sinc(2 * _FIR_CUTOFF / ratio * offsets) * np.kaiser(length, _FIR_KAISER_BETA)
-        self._taps = taps / taps.sum()
-        self._history = np.zeros((length - 1, channels))
-        self._ratio = ratio
-        self._next = ratio - 1  # offset of the next output sample within the next block
+        divisor = math.gcd(capture_rate, sample_rate)
+        self._up = sample_rate // divisor
+        self._down = capture_rate // divisor
+        ratio = capture_rate / sample_rate
+        half = math.ceil(_FIR_TAPS_PER_RATIO * ratio / 2)
+        fractions = np.arange(self._up)[:, None] / self._up
+        offsets = np.arange(-half, half + 1) - fractions
+        window = np.i0(_FIR_KAISER_BETA * np.sqrt(np.clip(1 - (offsets / half) ** 2, 0, None)))
+        taps = np.sinc(2 * _FIR_CUTOFF / ratio * offsets) * window
+        self._taps = taps / taps.sum(axis=1, keepdims=True)
+        self._history = np.zeros((2 * half, channels))
+        # Position of the next output sample in the next block, in 1/up input samples.
+        self._next = self._down - self._up
+
+    def frames_for(self, count: int) -> int:
+        """Return how many input frames complete exactly *count* more output samples."""
+        return (self._next + (count - 1) * self._down) // self._up + 1
 
     def feed(self, block: Any) -> Any:
         """Return the int16 output samples that *block* completes."""
@@ -201,9 +216,11 @@ class _Decimator:
         if not len(block):
             return block
         samples = np.concatenate((self._history, block))
-        windows = np.lib.stride_tricks.sliding_window_view(samples, len(self._taps), axis=0)
-        filtered = windows[self._next :: self._ratio] @ self._taps
-        self._next = (self._next - len(block)) % self._ratio
+        windows = np.lib.stride_tricks.sliding_window_view(samples, self._taps.shape[1], axis=0)
+        end = len(block) * self._up
+        positions = np.arange(self._next, end, self._down)
+        filtered = np.einsum("nct,nt->nc", windows[positions // self._up], self._taps[positions % self._up])
+        self._next += len(positions) * self._down - end
         self._history = samples[len(block) :]
         return np.clip(np.rint(filtered), -32768, 32767).astype(np.int16)
 
@@ -224,10 +241,12 @@ class MicStream:
     blocksize : int
         Samples per chunk at *sample_rate* (see :data:`BLOCKSIZE`).
     capture_rate : int, optional
-        Rate in Hz the device is opened at; ``None`` means *sample_rate*. A
-        larger integer multiple is low-pass filtered and decimated to
-        *sample_rate* before the processors, and the device is read in blocks
-        of the same duration as *blocksize*.
+        Rate in Hz the device is opened at. ``None`` tries *sample_rate* and,
+        only if the device rejects that rate, a higher one it accepts; a given
+        rate is the only one tried. Audio captured at a higher rate is
+        low-pass filtered and resampled to *sample_rate* before the
+        processors, still in chunks of *blocksize*. Once open, the attribute
+        holds the rate in use.
     device_name_hint : str, optional
         Case-insensitive substring match against input device names (e.g.
         ``"ReSpeaker"``), used only on the real ``sounddevice`` path — a
@@ -266,8 +285,7 @@ class MicStream:
         :meth:`open` validates this and raises otherwise.
 
     Raises:
-        ValueError: *capture_rate* is not a positive integer multiple of
-            *sample_rate*.
+        ValueError: *capture_rate* is not an integer, or is below *sample_rate*.
     """
 
     def __init__(
@@ -281,14 +299,12 @@ class MicStream:
         input_stream_factory: InputStreamFactory | None = None,
         processors: Sequence[AudioProcessor] | None = None,
     ) -> None:
-        if capture_rate is not None and not (
-            isinstance(capture_rate, int) and capture_rate > 0 and capture_rate % sample_rate == 0
-        ):
+        if capture_rate is not None and not (isinstance(capture_rate, int) and capture_rate >= sample_rate):
             raise ValueError(
-                f"capture_rate must be a positive integer multiple of sample_rate ({sample_rate} Hz), "
-                f"got {capture_rate!r}"
+                f"capture_rate must be an integer of at least sample_rate ({sample_rate} Hz), got {capture_rate!r}"
             )
         self.sample_rate = sample_rate
+        self._capture_rate_arg = capture_rate
         self.capture_rate = sample_rate if capture_rate is None else capture_rate
         self.blocksize = blocksize
         self.device_name_hint = device_name_hint
@@ -399,15 +415,15 @@ class MicStream:
             stream: Any | None = None
             try:
                 _mic_registry.register(self.device_key, self)
-                stream = self._build_stream(capture_channels, required_by)
-                decimator = None
-                if self.capture_rate != self.sample_rate:
-                    decimator = _Decimator(self.capture_rate // self.sample_rate, capture_channels)
+                stream, capture_rate = self._build_stream(capture_channels, required_by)
+                resampler = None
+                if capture_rate != self.sample_rate:
+                    resampler = _Resampler(capture_rate, self.sample_rate, capture_channels)
                 stream.start()
                 stop = threading.Event()
                 thread = threading.Thread(
                     target=self._run,
-                    args=(stream, stop, processors, capture_channels, decimator, reservation),
+                    args=(stream, stop, processors, capture_channels, capture_rate, resampler, reservation),
                     name="palmimo-micstream",
                     daemon=True,
                 )
@@ -431,6 +447,7 @@ class MicStream:
             self._stop = stop
             self._thread = thread
             self._opened = True
+            self.capture_rate = capture_rate
             # Reset per-generation observability counters (see _run) so a
             # reopen starts fresh rather than accumulating across generations.
             self.overflows = 0
@@ -438,11 +455,11 @@ class MicStream:
             self.late_blocks = 0
             self.process_seconds = 0.0
             self._max_block_share = 0.0
-            if decimator is not None:
-                self._log.info("MicStream capturing at %d Hz, resampling to %d Hz", self.capture_rate, self.sample_rate)
+            if resampler is not None:
+                self._log.info("MicStream capturing at %d Hz, resampling to %d Hz", capture_rate, self.sample_rate)
 
-    def _device_blocksize(self) -> int:
-        return self.blocksize * (self.capture_rate // self.sample_rate)
+    def _device_blocksize(self, capture_rate: int) -> int:
+        return round(self.blocksize * capture_rate / self.sample_rate)
 
     def _resolve_processors(self) -> Sequence[AudioProcessor]:
         """Resolve this open generation's processor chain.
@@ -515,51 +532,56 @@ class MicStream:
             )
         return first_channels
 
-    def _build_stream(self, capture_channels: int, required_by: str | None = None) -> Any:
+    def _build_stream(self, capture_channels: int, required_by: str | None = None) -> tuple[Any, int]:
+        """Construct the input stream; return it with the rate it was opened at."""
+        rate = self.sample_rate if self._capture_rate_arg is None else self._capture_rate_arg
         factory = self._input_stream_factory
-        if factory is None:
-            import sounddevice as sd  # lazy: keeps `import palmimo_sdk` dependency-free
+        if factory is not None:
+            stream = factory(rate, capture_channels, "int16", self._device_blocksize(rate), self.device_name_hint)
+            return stream, rate
 
-            device = _resolve_device(
-                sd, self.device_name_hint, self._log, min_channels=capture_channels, required_by=required_by
+        import sounddevice as sd  # lazy: keeps `import palmimo_sdk` dependency-free
+
+        device = _resolve_device(
+            sd, self.device_name_hint, self._log, min_channels=capture_channels, required_by=required_by
+        )
+
+        def open_at(rate: int) -> Any:
+            return sd.InputStream(
+                samplerate=rate,
+                channels=capture_channels,
+                dtype="int16",
+                blocksize=self._device_blocksize(rate),
+                device=device,
             )
-            try:
-                return sd.InputStream(
-                    samplerate=self.capture_rate,
-                    channels=capture_channels,
-                    dtype="int16",
-                    blocksize=self._device_blocksize(),
-                    device=device,
-                )
-            except Exception as exc:
-                if exc.args[1:2] != (_PA_INVALID_SAMPLE_RATE,):
-                    raise
-                message = self._invalid_rate_message(sd, device)
-                if message is None:
-                    raise
-                raise RuntimeError(message) from exc
-        return factory(self.capture_rate, capture_channels, "int16", self._device_blocksize(), self.device_name_hint)
 
-    def _invalid_rate_message(self, sd: Any, device: int | None) -> str | None:
-        """Explain a rejected rate, or ``None`` if the device cannot be queried."""
         try:
-            info = sd.query_devices(device, "input")
-            name = info["name"]
-            reported = round(info["default_samplerate"])
-        except Exception:
-            return None
-        message = f"Cannot open {name!r} at {self.capture_rate} Hz (the device reports {reported} Hz)."
-        if reported == self.capture_rate or reported <= 0:
-            return message
-        if reported % self.sample_rate != 0:
-            message = f"{message} capture_rate must be an integer multiple of {self.sample_rate} Hz"
-            if self.capture_rate == _COMMON_CAPTURE_RATE or _COMMON_CAPTURE_RATE % self.sample_rate != 0:
-                return f"{message}."
-            return f"{message}; the device may also support capture_rate={_COMMON_CAPTURE_RATE}."
-        advice = f"{message} Pass capture_rate={reported} to capture at {reported} Hz"
-        if reported == self.sample_rate:
-            return f"{advice}."
-        return f"{advice} and resample to {self.sample_rate} Hz."
+            return open_at(rate), rate
+        except Exception as exc:
+            if not _is_invalid_rate(exc):
+                raise
+            rejected = exc
+        name, reported = _describe_input(sd, device)
+        tried = [rate]
+        if self._capture_rate_arg is None:
+            for candidate in self._fallback_rates(reported):
+                try:
+                    return open_at(candidate), candidate
+                except Exception as exc:
+                    if not _is_invalid_rate(exc):
+                        raise
+                    tried.append(candidate)
+        message = f"Cannot open {name} at {' or '.join(map(str, tried))} Hz"
+        if reported is not None:
+            message = f"{message} (the device reports {reported} Hz)"
+        if self._capture_rate_arg is not None:
+            message = f"{message}. Leave capture_rate unset to let MicStream choose a rate the device accepts"
+        raise RuntimeError(f"{message}.") from rejected
+
+    def _fallback_rates(self, reported: int | None) -> list[int]:
+        """Rates to try once the device rejected ``sample_rate``, cheapest to resample first."""
+        rates = dict.fromkeys(rate for rate in (reported, *_COMMON_CAPTURE_RATES) if rate and rate > self.sample_rate)
+        return sorted(rates, key=lambda rate: rate % self.sample_rate != 0)
 
     def close(self) -> None:
         """Signal the capture thread to stop and wait (bounded) for it; idempotent.
@@ -725,13 +747,15 @@ class MicStream:
         stop: threading.Event,
         processors: Sequence[AudioProcessor],
         capture_channels: int,
-        decimator: _Decimator | None,
+        capture_rate: int,
+        resampler: _Resampler | None,
         reservation: Reservation,
     ) -> None:
         """Background thread body: read continuously, process, fan out, backoff on failure.
 
-        Takes *stream*, *stop*, *processors*, *capture_channels*, and
-        *decimator* (``None`` when the device runs at ``sample_rate``) as
+        Takes *stream*, *stop*, *processors*, *capture_channels*,
+        *capture_rate*, and *resampler* (``None`` when the device runs at
+        ``sample_rate``) as
         arguments — this generation's own set, closed over by the
         ``threading.Thread`` that calls this method — rather than reading
         ``self._stop``. That attribute gets reassigned to a NEW generation's
@@ -759,7 +783,7 @@ class MicStream:
         failures back off (capped) via ``stop.wait``, which still wakes
         immediately on :meth:`close`.
 
-        Each successfully read chunk is resampled by *decimator*, then cascaded
+        Each successfully read chunk is resampled by *resampler*, then cascaded
         through *processors* (see :meth:`_apply_processors`) before being
         dispatched. A processor
         exception discards that chunk (logged, not dispatched raw); an empty
@@ -779,9 +803,11 @@ class MicStream:
         ``finally`` below.
         """
         consecutive_failures = 0
-        read_frames = self._device_blocksize()
+        read_frames = self.blocksize
         try:
             while not stop.is_set():
+                if resampler is not None:
+                    read_frames = resampler.frames_for(self.blocksize)
                 try:
                     data, overflowed = stream.read(read_frames)
                 except Exception as exc:
@@ -811,9 +837,9 @@ class MicStream:
                 # knows how to split it. read() returns a fresh array each
                 # call, so no extra copy is needed here.
                 start = time.perf_counter()
-                budget = len(data) / self.capture_rate
-                if decimator is not None:
-                    data = decimator.feed(data)
+                budget = len(data) / capture_rate
+                if resampler is not None:
+                    data = resampler.feed(data)
                 chunk = data if capture_channels > 1 else data[:, 0]
                 processed = self._apply_processors(chunk, processors, capture_channels)
                 elapsed = time.perf_counter() - start
@@ -960,6 +986,19 @@ class MicStream:
                 continue
         with contextlib.suppress(Exception):
             sub._queue.put(item, timeout=0.5)
+
+
+def _is_invalid_rate(exc: Exception) -> bool:
+    return exc.args[1:2] == (_PA_INVALID_SAMPLE_RATE,)
+
+
+def _describe_input(sd: Any, device: int | None) -> tuple[str, int | None]:
+    """Return the device's name for an error message and the rate it reports, if it can be queried."""
+    try:
+        info = sd.query_devices(device, "input")
+        return repr(info["name"]), round(info["default_samplerate"])
+    except Exception:
+        return "the input device", None
 
 
 def _resolve_device(
