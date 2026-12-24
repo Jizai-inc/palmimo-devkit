@@ -27,6 +27,7 @@ calls this on its own worker thread, so blocking here is correct.
 
 from __future__ import annotations
 
+import http.client
 import io
 import json
 import os
@@ -109,8 +110,15 @@ def _default_transport(body: dict[str, Any], api_key: str, timeout: float) -> by
 def _default_stream_transport(body: dict[str, Any], api_key: str, timeout: float) -> Generator[bytes, None, None]:
     """Yield the response body as it arrives; see :func:`_speech_response` for errors."""
     with _speech_response(body, api_key, timeout) as response:
+        received = False
         while chunk := response.read1(_STREAM_READ_BYTES):
+            received = True
             yield chunk
+        # Unlike read(), read1() reports a body cut short of its Content-Length as a normal end.
+        if response.length:
+            raise http.client.IncompleteRead(b"", response.length)
+        if not received:
+            raise RuntimeError("OpenAI speech API returned no audio")
 
 
 class _OpenAiTtsVoice:

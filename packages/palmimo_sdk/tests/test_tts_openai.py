@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import email.message
+import http.client
 import io
 import sys
 import urllib.error
@@ -269,3 +270,27 @@ def test_a_custom_transport_alone_keeps_every_request_on_it() -> None:
     voice = OpenAiEngine(transport=lambda body, key, timeout: _wav_bytes()).load_voice("ja")
 
     assert not isinstance(voice, StreamingTtsVoice)
+
+
+@pytest.mark.parametrize(
+    ("headers", "expected"),
+    [
+        (b"Content-Length: 9999\r\n\r\n\x00\x00", http.client.IncompleteRead),
+        (b"Content-Length: 0\r\n\r\n", RuntimeError),
+    ],
+)
+def test_streaming_rejects_a_truncated_or_empty_body(
+    headers: bytes, expected: type[Exception], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    class _Socket:
+        def makefile(self, mode: str) -> io.BufferedReader:
+            return io.BufferedReader(io.BytesIO(b"HTTP/1.1 200 OK\r\n" + headers))
+
+    response = http.client.HTTPResponse(_Socket())  # type: ignore[arg-type]
+    response.begin()
+    monkeypatch.setattr(urllib.request, "urlopen", lambda *args, **kwargs: response)
+    voice = OpenAiEngine().load_voice("ja")
+    assert isinstance(voice, StreamingTtsVoice)
+
+    with pytest.raises(expected):
+        list(voice.stream_pcm("hi"))
