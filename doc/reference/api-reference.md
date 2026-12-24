@@ -727,18 +727,35 @@ from palmimo_sdk import PiperEngine, Speaker, SpeakerConfig
 speaker = Speaker(SpeakerConfig(), engine=PiperEngine(length_scale=1.1, volume=0.8))
 ```
 
-`TtsEngine`, `TtsVoice`, `PiperEngine`, and `OpenAiEngine` are exported from
-`palmimo_sdk` itself (implemented in `palmimo_sdk.io.tts`); see `PiperEngine`'s
+`TtsEngine`, `TtsVoice`, `StreamingTtsVoice`, `PiperEngine`, and `OpenAiEngine`
+are exported from `palmimo_sdk` itself (implemented in `palmimo_sdk.io.tts`); see `PiperEngine`'s
 piper-plus-specific settings (voice models, `data_dir`, `length_scale`,
 `volume`) there. `PiperEngine` downloads the voice `Speaker` opens with, at
 `open()` and nowhere else, into `~/.cache/palmimo/models/piper/<voice>/` unless
 `data_dir` names another root (one directory per voice inside it) — see
 [First-Time Setup for Voice Output](../guides/installation.md#first-time-setup-for-voice-output).
 
+A voice normally writes a whole utterance to a WAV file, which `Speaker` then
+plays. When `load_voice` returns a `StreamingTtsVoice`, `Speaker` pipes its audio
+into `aplay` as it arrives, so speech starts before synthesis has finished:
+
+| Member | Meaning |
+|---|---|
+| `stream_pcm(text)` | Yields mono signed 16-bit little-endian PCM in chunks of any length. If the iterator holds a resource such as an HTTP response, its `close()` must release it, as a generator's does |
+| `stream_sample_rate` | Sample rate of that PCM, in Hz |
+| `supports_concurrent_calls` | Whether a call may start while an interrupted one is still finishing. `True` for a voice that sends an independent request per call; `False` for one with shared state, such as an in-process model |
+| `synthesize(text, wav_file)` | Still required: used when streaming is not possible |
+
+Streaming needs Linux and `aplay`; anywhere else the same voice plays from a
+file. `say_timeout_s` covers receiving and playing the whole utterance on either
+path, and the path in use is logged once at INFO. `OpenAiEngine` voices stream;
+`PiperEngine` voices do not.
+
 `OpenAiEngine` synthesizes off the robot instead. It is an alternative voice,
 not a faster one: on a Pi 5, piper takes 0.19 s per utterance against this
 engine's 1.57 s (median of three Japanese sentences, three passes each), since
-the round trip dominates. What it buys is how it sounds, plus `instructions`.
+the round trip dominates. Those figures were taken with file playback, before its
+voices streamed. What it buys is how it sounds, plus `instructions`.
 The costs are that latency, an API key, per-utterance billing, and a hard
 network dependency — a robot that cannot reach the internet cannot speak with
 this engine, where the local one only sounds worse. `Speaker` therefore keeps

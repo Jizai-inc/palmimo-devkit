@@ -349,9 +349,20 @@ from palmimo_sdk import PiperEngine, Speaker, SpeakerConfig
 speaker = Speaker(SpeakerConfig(), engine=PiperEngine(length_scale=1.1, volume=0.8))
 ```
 
-`TtsEngine`、`TtsVoice`、`PiperEngine`、`OpenAiEngine` は、`palmimo_sdk` 自体からエクスポートされています（実装は `palmimo_sdk.io.tts`）。`PiperEngine` の piper-plus 固有の設定（音声モデル、`data_dir`、`length_scale`、`volume`）は、そちらを参照してください。`PiperEngine` は `Speaker` が開く音声を、`open()` 時だけにダウンロードします。保存先は `~/.cache/palmimo/models/piper/<voice>/` で、`data_dir` が別のルートを指定した場合は、その中に音声ごとに 1 ディレクトリを作ります。[音声出力の初回セットアップ](../guides/installation.md#音声出力の初回セットアップ)を参照してください。
+`TtsEngine`、`TtsVoice`、`StreamingTtsVoice`、`PiperEngine`、`OpenAiEngine` は、`palmimo_sdk` 自体からエクスポートされています（実装は `palmimo_sdk.io.tts`）。`PiperEngine` の piper-plus 固有の設定（音声モデル、`data_dir`、`length_scale`、`volume`）は、そちらを参照してください。`PiperEngine` は `Speaker` が開く音声を、`open()` 時だけにダウンロードします。保存先は `~/.cache/palmimo/models/piper/<voice>/` で、`data_dir` が別のルートを指定した場合は、その中に音声ごとに 1 ディレクトリを作ります。[音声出力の初回セットアップ](../guides/installation.md#音声出力の初回セットアップ)を参照してください。
 
-`OpenAiEngine` は、代わりにロボットの外で合成します。別の音声を選べますが、高速にはなりません。Pi 5 では、1 発話あたり piper が 0.19 秒なのに対し、このエンジンは 1.57 秒です（日本語 3 文を各 3 回実行した中央値）。往復通信が大部分を占めるためです。得られるのは音の品質と `instructions` です。その代わりに、待ち時間、API キー、発話ごとの課金、ネットワークへの強い依存が生じます。インターネットへ接続できないロボットは、このエンジンでは話せません。ローカルのエンジンなら音質が劣るだけです。そのため、`Speaker` はデフォルトを `PiperEngine` のままにし、こちらは明示的に選びます。
+通常の音声は 1 発話全体を WAV ファイルに書き出し、`Speaker` がそれを再生します。`load_voice` が `StreamingTtsVoice` を返した場合、`Speaker` は届いた音声を順に `aplay` へ流すため、合成が終わる前に話し始めます。
+
+| メンバー | 意味 |
+|---|---|
+| `stream_pcm(text)` | モノラル・符号付き 16 ビット・リトルエンディアンの PCM を、任意の長さのチャンクで返します。イテレーターが HTTP レスポンスなどのリソースを保持する場合は、ジェネレーターと同様に `close()` で解放する必要があります |
+| `stream_sample_rate` | その PCM のサンプルレート（Hz） |
+| `supports_concurrent_calls` | 中断された呼び出しが終わりきらないうちに、次の呼び出しを始めてよいかどうか。呼び出しごとに独立したリクエストを送る音声は `True`、プロセス内のモデルのように状態を共有する音声は `False` です |
+| `synthesize(text, wav_file)` | 引き続き必須です。逐次再生できない場合に使います |
+
+逐次再生には Linux と `aplay` が必要です。それ以外の環境では、同じ音声をファイルから再生します。どちらの経路でも、`say_timeout_s` は 1 発話全体の受信と再生を合わせた上限です。使用中の経路は INFO で一度だけログに出ます。`OpenAiEngine` の音声は逐次再生に対応し、`PiperEngine` の音声は対応しません。
+
+`OpenAiEngine` は、代わりにロボットの外で合成します。別の音声を選べますが、高速にはなりません。Pi 5 では、1 発話あたり piper が 0.19 秒なのに対し、このエンジンは 1.57 秒です（日本語 3 文を各 3 回実行した中央値）。往復通信が大部分を占めるためです。この値は、逐次再生に対応する前にファイル再生で測ったものです。得られるのは音の品質と `instructions` です。その代わりに、待ち時間、API キー、発話ごとの課金、ネットワークへの強い依存が生じます。インターネットへ接続できないロボットは、このエンジンでは話せません。ローカルのエンジンなら音質が劣るだけです。そのため、`Speaker` はデフォルトを `PiperEngine` のままにし、こちらは明示的に選びます。
 
 ```python
 from palmimo_sdk import OpenAiEngine, Speaker, SpeakerConfig

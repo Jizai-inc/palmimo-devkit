@@ -12,7 +12,9 @@ creation); synthesis is fast (~0.2-0.4s). :meth:`Speaker.open` therefore loads
 the default-language voice in-process via the engine and keeps it resident
 (cached per language) for the life of the ``Speaker``; each :meth:`say` only
 synthesizes and plays the WAV through a short-lived playback subprocess
-(``aplay``/``afplay``, the same tools piper's own ``--auto-play`` uses).
+(``aplay``/``afplay``, the same tools piper's own ``--auto-play`` uses). A
+:class:`~palmimo_sdk.io.tts.base.StreamingTtsVoice` is instead piped into
+``aplay`` as its audio arrives, so speech starts before synthesis has finished.
 
 Speech is non-blocking: :meth:`Speaker.say` / :meth:`Speaker.say_bilingual`
 enqueue a job and return immediately; a single resident worker thread speaks
@@ -27,6 +29,8 @@ where voice models are cached and when they are downloaded, live in
 
 from __future__ import annotations
 
+import contextlib
+import http.client
 import logging
 import os
 import platform
@@ -37,11 +41,11 @@ import time
 import wave
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Protocol
+from typing import IO, Any, Protocol, runtime_checkable
 
 from ..reservation import Reservation, acquire_resource
 from .alsa_devices import resolve_alsa_device
-from .tts import PiperEngine, TtsEngine, TtsVoice
+from .tts import PiperEngine, StreamingTtsVoice, TtsEngine, TtsVoice
 
 
 logger = logging.getLogger(__name__)
@@ -97,6 +101,9 @@ _PROBE_TEXT = "ok"
 # exit cleanly but still bounded.
 _REAP_TIMEOUT_S = 3.0
 
+# How often a wait on an uninterruptible voice call checks for a stop.
+_STOP_POLL_S = 0.05
+
 
 def _with_alsa_device(argv: list[str], device: str | None) -> list[str]:
     """Return *argv* addressed at *device*, or unchanged when it cannot be.
@@ -126,6 +133,11 @@ def _playback_argv_candidates(wav_path: Path) -> list[list[str]]:
     return []
 
 
+def _streaming_argv(sample_rate: int) -> list[str]:
+    """Return the command that plays raw mono 16-bit PCM from stdin."""
+    return ["aplay", "-t", "raw", "-f", "S16_LE", "-r", str(sample_rate), "-c", "1", "-"]
+
+
 class _PlaybackProcess(Protocol):
     """The process-like handle a :class:`Player` returns from :meth:`Player.start`.
 
@@ -150,13 +162,36 @@ class Player(Protocol):
     def start(self, argv: list[str]) -> _PlaybackProcess: ...
 
 
+@runtime_checkable
+class StreamingPlayer(Player, Protocol):
+    """A :class:`Player` that can also feed a process through its stdin.
+
+    Separate from :class:`Player` so that an injected player without it keeps
+    working; speech is then played from a file.
+    """
+
+    def start_with_stdin(self, argv: list[str]) -> tuple[_PlaybackProcess, IO[bytes]]:
+        """Start *argv* and return it with its stdin, which the caller closes."""
+        ...
+
+
 class _SubprocessPlayer:
-    """Default :class:`Player`: runs *argv* as a real subprocess."""
+    """Default :class:`StreamingPlayer`: runs *argv* as a real subprocess."""
 
     def start(self, argv: list[str]) -> _PlaybackProcess:
         import subprocess  # lazy: keeps `import palmimo_sdk` dependency-free
 
         return subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+
+    def start_with_stdin(self, argv: list[str]) -> tuple[_PlaybackProcess, IO[bytes]]:
+        import subprocess  # lazy: keeps `import palmimo_sdk` dependency-free
+
+        proc = subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+        stdin = proc.stdin
+        assert stdin is not None
+        # communicate() flushes a stdin it still knows about, which fails once the caller has closed it.
+        proc.stdin = None
+        return proc, stdin
 
 
 @dataclass
@@ -189,6 +224,79 @@ class _CachedVoice:
 
     voice: TtsVoice
     lock: threading.Lock
+
+    def guard(self) -> contextlib.AbstractContextManager[Any]:
+        """What to hold while calling the voice: :attr:`lock`, or nothing for
+        a voice that declares its calls independent. Such a voice may be
+        blocked on the network, and an interrupted utterance would otherwise
+        keep the next one waiting until that request times out."""
+        if isinstance(self.voice, StreamingTtsVoice) and self.voice.supports_concurrent_calls:
+            return contextlib.nullcontext()
+        return self.lock
+
+
+class _PcmPump:
+    """Copies one utterance from a streaming voice into a player's stdin.
+
+    Runs on its own daemon thread because neither a voice waiting for audio
+    nor a full pipe can be interrupted. :meth:`cancel` abandons it: it stops
+    reading at the next chunk, and always closes the iterator and the pipe.
+    """
+
+    def __init__(self, cached: _CachedVoice, voice: StreamingTtsVoice, text: str, stdin: IO[bytes]) -> None:
+        self.finished = threading.Event()
+        self.voice_error: Exception | None = None
+        #: The player closed its stdin before taking everything.
+        self.player_gone = False
+        #: Whether the voice, rather than the player, is being waited for.
+        self.receiving = True
+        self._cached = cached
+        self._voice = voice
+        self._text = text
+        self._stdin = stdin
+        self._cancelled = threading.Event()
+
+    def start(self) -> None:
+        threading.Thread(target=self._run, daemon=True).start()
+
+    def cancel(self) -> None:
+        self._cancelled.set()
+
+    def _run(self) -> None:
+        try:
+            with self._cached.guard():
+                if not self._cancelled.is_set():
+                    self._transfer()
+        except Exception as exc:  # broad on purpose: reported by the waiting worker
+            self.voice_error = exc
+        finally:
+            with contextlib.suppress(OSError):  # the player is gone; its exit status tells why
+                self._stdin.close()
+            self.finished.set()
+
+    def _transfer(self) -> None:
+        chunks = self._voice.stream_pcm(self._text)
+        try:
+            pending = b""
+            while not self._cancelled.is_set():
+                self.receiving = True
+                chunk = next(chunks, None)
+                self.receiving = False
+                if chunk is None or self._cancelled.is_set():
+                    return
+                samples = pending + chunk
+                end = len(samples) - len(samples) % 2
+                pending = samples[end:]
+                try:
+                    self._stdin.write(samples[:end])
+                    self._stdin.flush()
+                except OSError:
+                    self.player_gone = True
+                    return
+        finally:
+            close = getattr(chunks, "close", None)
+            if close is not None:
+                close()
 
 
 class SpeechHandle:
@@ -308,7 +416,7 @@ class Speaker:
     engine's :meth:`~palmimo_sdk.io.tts.base.TtsEngine.load_voice` can return
     any object with ``.synthesize(text, wav_file)``) and ``player`` (a
     :class:`Player`, defaults to :class:`_SubprocessPlayer`; used only for
-    playback).
+    playback, and only a :class:`StreamingPlayer` is given streamed audio).
     """
 
     def __init__(
@@ -355,6 +463,8 @@ class Speaker:
         # before a stop() (and already popped off the queue, so stop()'s own
         # drain can't see it) apart from one enqueued after.
         self._stop_count = 0
+        # The last playback route logged, so each one is logged once, not per utterance.
+        self._logged_route: str | None = None
 
     @property
     def is_open(self) -> bool:
@@ -463,7 +573,8 @@ class Speaker:
     def _synthesize_to_tmp_wav(self, cached: _CachedVoice, text: str) -> Path:
         """Synthesize *text* into a fresh temp WAV, holding *cached*'s lock
         for the actual ``.synthesize()`` call -- this is what serializes
-        synthesis per voice (see :class:`_CachedVoice`), including against an
+        synthesis per voice (see :class:`_CachedVoice`, also for the voices
+        that opt out), including against an
         abandoned call left running by a stop or timeout on the SAME voice.
         Runs on the synth worker thread spawned by
         :meth:`_synthesize_with_timeout`, so this lock can stay held for as
@@ -473,7 +584,7 @@ class Speaker:
         os.close(fd)
         path = Path(path_str)
         try:
-            with cached.lock, wave.open(str(path), "wb") as wav_file:
+            with cached.guard(), wave.open(str(path), "wb") as wav_file:
                 cached.voice.synthesize(text, wav_file)
         except Exception:
             path.unlink(missing_ok=True)
@@ -525,7 +636,6 @@ class Speaker:
 
         worker = threading.Thread(target=_run, daemon=True)
         worker.start()
-        poll_interval = 0.05
         deadline = time.monotonic() + timeout
         while worker.is_alive():
             if stop is not None and stop.stop_requested:
@@ -535,7 +645,7 @@ class Speaker:
             remaining = deadline - time.monotonic()
             if remaining <= 0:
                 break
-            worker.join(timeout=min(poll_interval, remaining))
+            worker.join(timeout=min(_STOP_POLL_S, remaining))
         if worker.is_alive():
             with decision_lock:
                 gave_up.set()
@@ -609,6 +719,18 @@ class Speaker:
             proc.kill()
             proc.communicate()
 
+    def _register_playback(self, proc: _PlaybackProcess, handle: SpeechHandle | None) -> bool:
+        """Make *proc* reachable by a stop. If *handle* was already stopped,
+        terminate *proc* instead and return ``False``."""
+        with self._proc_lock:
+            stopped = handle is not None and handle.stop_requested
+            if not stopped:
+                self._current_proc = proc
+        if stopped:
+            proc.terminate()
+            self._reap(proc)
+        return not stopped
+
     def _run_playback(self, args: list[str], timeout: float, handle: SpeechHandle | None) -> Any:
         """Run one playback candidate through :attr:`_player`.
 
@@ -620,13 +742,7 @@ class Speaker:
         reach in and terminate it (see :meth:`_handle_stop`).
         """
         proc = self._player.start(args)  # may raise FileNotFoundError -- handled by _play
-        with self._proc_lock:
-            stopped_before_start = handle is not None and handle.stop_requested
-            if not stopped_before_start:
-                self._current_proc = proc
-        if stopped_before_start:
-            proc.terminate()
-            self._reap(proc)
+        if not self._register_playback(proc, handle):
             return None
         import subprocess  # lazy: keeps `import palmimo_sdk` dependency-free
 
@@ -646,6 +762,95 @@ class Speaker:
             # failure: `None or 0` would otherwise silently read as success.
             raise RuntimeError(f"player returned no returncode for {args!r} after communicate()")
         return _PlaybackResult(returncode=proc.returncode, stderr=stderr or b"")
+
+    def _log_route(self, route: str) -> None:
+        if route != self._logged_route:
+            self._logged_route = route
+            logger.info("%s speech %s", self._engine.name, route)
+
+    def _evict_voice(self, lang: str) -> None:
+        with self._lock:
+            self._voices.pop(lang, None)
+
+    def _speak_streaming(
+        self, cached: _CachedVoice, text: str, lang: str, deadline: float, handle: SpeechHandle | None
+    ) -> bool:
+        """Speak *text* by piping the voice's audio into the player as it arrives.
+
+        Returns ``False``, before asking the voice for anything, when this
+        voice, platform, or player cannot do that and the caller has to play a
+        file instead. A stop returns ``True``: it is not a failure.
+        """
+        voice = cached.voice
+        if not isinstance(voice, StreamingTtsVoice):
+            self._log_route("is played from a file: the voice does not stream")
+            return False
+        if platform.system() != "Linux" or not isinstance(self._player, StreamingPlayer):
+            self._log_route("is played from a file: no player here reads audio from a pipe")
+            return False
+        argv = _with_alsa_device(_streaming_argv(voice.stream_sample_rate), self._playback_device())
+        try:
+            proc, stdin = self._player.start_with_stdin(argv)
+        except FileNotFoundError:
+            self._log_route("is played from a file: aplay is not installed")
+            return False
+        self._log_route("is streamed to aplay as it arrives")
+
+        if not self._register_playback(proc, handle):
+            stdin.close()
+            return True
+        pump = _PcmPump(cached, voice, text, stdin)
+        exited = False
+        try:
+            pump.start()
+            stderr = self._await_streamed_playback(pump, proc, lang, deadline, handle)
+            exited = stderr is not None
+        finally:
+            pump.cancel()
+            if not exited:
+                proc.terminate()
+                self._reap(proc)
+            with self._proc_lock:
+                self._current_proc = None
+        if handle is not None and handle.stop_requested:
+            return True
+        if proc.returncode != 0 or pump.player_gone:
+            detail = (stderr or b"").decode("utf-8", "replace").strip()
+            raise RuntimeError(f"audio playback (aplay) exited {proc.returncode}: {detail[-300:]}")
+        return True
+
+    def _await_streamed_playback(
+        self, pump: _PcmPump, proc: _PlaybackProcess, lang: str, deadline: float, handle: SpeechHandle | None
+    ) -> bytes | None:
+        """Wait until *pump* has sent everything and *proc* has played it.
+
+        Returns the player's stderr once it has exited, or ``None`` if *handle*
+        was stopped first. Evicts the voice when the voice is what failed.
+        """
+        import subprocess  # lazy: keeps `import palmimo_sdk` dependency-free
+
+        timed_out = TimeoutError(f"{self._engine.name} speech exceeded {self.config.say_timeout_s}s")
+        while not pump.finished.wait(_STOP_POLL_S):
+            if handle is not None and handle.stop_requested:
+                return None
+            if time.monotonic() >= deadline:
+                if pump.receiving:
+                    self._evict_voice(lang)
+                raise timed_out
+        if handle is not None and handle.stop_requested:
+            return None
+        if pump.voice_error is not None:
+            self._evict_voice(lang)
+            if isinstance(pump.voice_error, (OSError, http.client.HTTPException)):
+                # A socket timeout is an OSError too; left as is, it would read as the utterance's own timeout.
+                error_text = f"{type(pump.voice_error).__name__}: {pump.voice_error}"
+                raise RuntimeError(f"{self._engine.name} voice stream failed: {error_text}") from pump.voice_error
+            raise pump.voice_error
+        try:
+            _, stderr = proc.communicate(timeout=max(0.0, deadline - time.monotonic()))
+        except subprocess.TimeoutExpired as exc:
+            raise timed_out from exc
+        return stderr or b""
 
     def _handle_stop(self, handle: SpeechHandle) -> None:
         """Called by :meth:`SpeechHandle.stop`. If *handle* is the job the
@@ -667,7 +872,9 @@ class Speaker:
 
     def _speak_once(self, text: str, lang: str, handle: SpeechHandle | None = None) -> None:
         """Synthesize *text* in *lang* (loading/reusing the resident voice)
-        and play it, raising on failure. One deadline of ``say_timeout_s``
+        and play it, raising on failure. The audio is streamed to the player
+        when possible (see :meth:`_speak_streaming`) and goes through a WAV
+        file otherwise. One deadline of ``say_timeout_s``
         bounds synthesis + playback (voice lookup is cheap and excluded, so
         lock contention there can't eat into it).
 
@@ -690,6 +897,8 @@ class Speaker:
         with self._lock:
             cached = self._get_voice(lang)
         deadline = time.monotonic() + self.config.say_timeout_s
+        if self._speak_streaming(cached, text, lang, deadline, handle):
+            return
         try:
             wav_path = self._synthesize_with_timeout(cached, text, max(0.0, deadline - time.monotonic()), stop=handle)
         except _SpeechStoppedError:
@@ -699,8 +908,7 @@ class Speaker:
         except Exception:
             # The voice may be in a bad state (or just slow/hung); evict it
             # so the next say() for this language reloads it from scratch.
-            with self._lock:
-                self._voices.pop(lang, None)
+            self._evict_voice(lang)
             raise
         if handle is not None and handle.stop_requested:
             wav_path.unlink(missing_ok=True)

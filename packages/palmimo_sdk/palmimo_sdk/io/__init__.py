@@ -67,7 +67,7 @@ from .dynamixel import (
 from .mic_stream import MicStream, Subscription
 from .microphone import Microphone, MicrophoneConfig
 from .speaker import Speaker, SpeakerConfig, SpeechHandle
-from .tts import OpenAiEngine, PiperEngine, TtsEngine, TtsVoice
+from .tts import OpenAiEngine, PiperEngine, StreamingTtsVoice, TtsEngine, TtsVoice
 
 
 __all__ = [
@@ -95,6 +95,7 @@ __all__ = [
     "Speaker",
     "SpeakerConfig",
     "SpeechHandle",
+    "StreamingTtsVoice",
     "Subscription",
     "TtsEngine",
     "TtsVoice",

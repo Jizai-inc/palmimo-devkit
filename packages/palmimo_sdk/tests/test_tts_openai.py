@@ -8,11 +8,13 @@ import sys
 import urllib.error
 import urllib.request
 import wave
+from collections.abc import Generator
 from pathlib import Path
 from typing import Any
 
 import pytest
 
+from palmimo_sdk.io.tts import StreamingTtsVoice
 from palmimo_sdk.io.tts.openai import API_KEY_ENV, OpenAiEngine
 
 
@@ -233,3 +235,37 @@ def test_volume_scales_the_returned_samples(tmp_path: Path) -> None:
 
     with wave.open(str(tmp_path / "out.wav")) as written:
         assert written.readframes(8) == b"\x00\x20" * 8  # 8192
+
+
+def test_streaming_requests_pcm_and_scales_samples_split_across_chunks() -> None:
+    bodies: list[dict[str, Any]] = []
+
+    def _chunks(body: dict[str, Any], key: str, timeout: float) -> Generator[bytes, None, None]:
+        bodies.append(body)
+        yield from (b"\x64", b"\x00\xc8", b"\x00")  # 100, 200
+
+    voice = OpenAiEngine(volume=0.5, stream_transport=_chunks).load_voice("ja")
+
+    assert isinstance(voice, StreamingTtsVoice)
+    assert b"".join(voice.stream_pcm("こんにちは")) == b"\x32\x00\x64\x00"  # 50, 100
+    assert bodies[0]["response_format"] == "pcm"
+    assert bodies[0]["input"] == "こんにちは"
+
+
+def test_closing_the_stream_closes_the_response(monkeypatch: pytest.MonkeyPatch) -> None:
+    response = io.BytesIO(b"\x00" * 100_000)
+    monkeypatch.setattr(urllib.request, "urlopen", lambda *args, **kwargs: response)
+    voice = OpenAiEngine().load_voice("ja")
+    assert isinstance(voice, StreamingTtsVoice)
+    chunks = voice.stream_pcm("hi")
+    next(chunks)
+
+    chunks.close()  # type: ignore[attr-defined]
+
+    assert response.closed
+
+
+def test_a_custom_transport_alone_keeps_every_request_on_it() -> None:
+    voice = OpenAiEngine(transport=lambda body, key, timeout: _wav_bytes()).load_voice("ja")
+
+    assert not isinstance(voice, StreamingTtsVoice)
