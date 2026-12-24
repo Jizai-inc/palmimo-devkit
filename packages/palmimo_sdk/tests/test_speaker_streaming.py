@@ -45,31 +45,49 @@ class _FakeStdin(io.RawIOBase):
         self.received += bytes(data)
         return len(data)
 
+    def close(self) -> None:
+        super().close()
+        self._process.input_ended()
+
 
 class _FakeProcess:
-    def __init__(self, *, full: bool, drains: bool, returncode: int, stderr: bytes) -> None:
+    """Exits when its stdin closes, unless it never *drains* or already *died*."""
+
+    def __init__(self, *, full: bool, drains: bool, died: bool, returncode: int, stderr: bytes) -> None:
         self.stdin = _FakeStdin(self, full=full)
         self.returncode: int | None = None
         self.dead = threading.Event()
+        self.exited = threading.Event()
         self.draining = threading.Event()
         self.terminated = False
+        self.killed = False
         self._drains = drains
         self._exit = returncode
         self._stderr = stderr
+        if died:
+            self.dead.set()
+            self.exited.set()
+
+    def input_ended(self) -> None:
+        self.draining.set()
+        if self._drains:
+            self.exited.set()
 
     def communicate(self, input: bytes | None = None, timeout: float | None = None) -> tuple[bytes, bytes]:
-        self.draining.set()
-        if not self._drains and not self.dead.wait(timeout):
+        if not self.exited.wait(timeout):
             raise subprocess.TimeoutExpired("aplay", timeout or 0)
-        self.returncode = -15 if self.terminated else self._exit
+        self.returncode = -15 if self.terminated or self.killed else self._exit
         return b"", self._stderr
 
     def terminate(self) -> None:
         self.terminated = True
         self.dead.set()
+        self.exited.set()
 
     def kill(self) -> None:
-        self.terminate()
+        self.killed = True
+        self.dead.set()
+        self.exited.set()
 
 
 class _FakePlayer:
@@ -78,6 +96,7 @@ class _FakePlayer:
         *,
         full: bool = False,
         drains: bool = True,
+        died: bool = False,
         aplay_missing: bool = False,
         returncode: int = 0,
         stderr: bytes = b"",
@@ -85,6 +104,7 @@ class _FakePlayer:
         self._process_options: dict[str, Any] = {
             "full": full,
             "drains": drains,
+            "died": died,
             "returncode": returncode,
             "stderr": stderr,
         }
@@ -94,7 +114,9 @@ class _FakePlayer:
 
     def start(self, argv: list[str]) -> _FakeProcess:
         self.files.append(argv)
-        return _FakeProcess(full=False, drains=True, returncode=0, stderr=b"")
+        process = _FakeProcess(full=False, drains=True, died=False, returncode=0, stderr=b"")
+        process.stdin.close()
+        return process
 
     def start_with_stdin(self, argv: list[str]) -> tuple[_FakeProcess, IO[bytes]]:
         if self._aplay_missing:
@@ -258,7 +280,7 @@ def test_timeout_ends_the_utterance_with_an_error(phase: str, voice_reloads: boo
         handle.join(timeout=2)
 
         assert isinstance(handle.error, TimeoutError)
-        assert player.streams[0][1].terminated
+        assert player.streams[0][1].killed
         assert ("en" not in speaker._voices) is voice_reloads
     finally:
         release.set()
@@ -314,6 +336,25 @@ def test_player_failure_is_reported_with_its_own_message() -> None:
 
     assert "Device or resource busy" in str(handle.error)
     assert "en" in speaker._voices
+
+
+def test_player_that_dies_while_the_voice_stalls_is_reported_at_once() -> None:
+    release = threading.Event()
+
+    def _stall(text: str) -> Iterator[bytes]:
+        release.wait(10)
+        yield b"\x00\x00"
+
+    player = _FakePlayer(died=True, returncode=1, stderr=b"audio open error: Device or resource busy")
+    speaker = _speaker(_StreamingVoice(_stall), player)
+    try:
+        handle = speaker.say("hi")
+        handle.join(timeout=2)
+
+        assert "Device or resource busy" in str(handle.error)
+        assert "en" in speaker._voices
+    finally:
+        release.set()
 
 
 def test_default_player_feeds_a_real_process_through_stdin(monkeypatch: pytest.MonkeyPatch, tmp_path: Any) -> None:

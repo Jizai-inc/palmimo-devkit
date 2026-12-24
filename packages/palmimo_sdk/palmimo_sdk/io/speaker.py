@@ -330,8 +330,8 @@ class SpeechHandle:
 
     def stop(self) -> None:
         """Interrupt this job. If the worker is currently on it, terminates
-        in-flight playback (an in-progress synthesis instead aborts via
-        :meth:`Speaker._synthesize_with_timeout`'s own poll) and the worker
+        in-flight playback (an in-progress synthesis to a file instead aborts
+        via :meth:`Speaker._synthesize_with_timeout`'s own poll) and the worker
         finishes the job as usual. Otherwise -- still queued, or already
         finished -- there is nothing for the worker to interrupt, so this
         marks it done immediately instead of leaving a caller's :meth:`join`
@@ -720,16 +720,13 @@ class Speaker:
             proc.communicate()
 
     def _register_playback(self, proc: _PlaybackProcess, handle: SpeechHandle | None) -> bool:
-        """Make *proc* reachable by a stop. If *handle* was already stopped,
-        terminate *proc* instead and return ``False``."""
+        """Make *proc* reachable by a stop. Returns ``False`` if *handle* was
+        already stopped; the caller then ends *proc* itself."""
         with self._proc_lock:
-            stopped = handle is not None and handle.stop_requested
-            if not stopped:
-                self._current_proc = proc
-        if stopped:
-            proc.terminate()
-            self._reap(proc)
-        return not stopped
+            if handle is not None and handle.stop_requested:
+                return False
+            self._current_proc = proc
+            return True
 
     def _run_playback(self, args: list[str], timeout: float, handle: SpeechHandle | None) -> Any:
         """Run one playback candidate through :attr:`_player`.
@@ -743,6 +740,8 @@ class Speaker:
         """
         proc = self._player.start(args)  # may raise FileNotFoundError -- handled by _play
         if not self._register_playback(proc, handle):
+            proc.terminate()
+            self._reap(proc)
             return None
         import subprocess  # lazy: keeps `import palmimo_sdk` dependency-free
 
@@ -798,6 +797,8 @@ class Speaker:
 
         if not self._register_playback(proc, handle):
             stdin.close()
+            proc.kill()
+            proc.communicate()
             return True
         pump = _PcmPump(cached, voice, text, stdin)
         exited = False
@@ -808,8 +809,8 @@ class Speaker:
         finally:
             pump.cancel()
             if not exited:
-                proc.terminate()
-                self._reap(proc)
+                proc.kill()  # aplay does not end on a single SIGTERM while it waits for stdin
+                proc.communicate()
             with self._proc_lock:
                 self._current_proc = None
         if handle is not None and handle.stop_requested:
@@ -822,23 +823,32 @@ class Speaker:
     def _await_streamed_playback(
         self, pump: _PcmPump, proc: _PlaybackProcess, lang: str, deadline: float, handle: SpeechHandle | None
     ) -> bytes | None:
-        """Wait until *pump* has sent everything and *proc* has played it.
+        """Wait until *proc* has played everything *pump* sends it.
 
         Returns the player's stderr once it has exited, or ``None`` if *handle*
-        was stopped first. Evicts the voice when the voice is what failed.
+        was stopped first. Evicts the voice when the voice is what failed. A
+        player that exits before the audio ended sets ``pump.player_gone``.
         """
         import subprocess  # lazy: keeps `import palmimo_sdk` dependency-free
 
         timed_out = TimeoutError(f"{self._engine.name} speech exceeded {self.config.say_timeout_s}s")
-        while not pump.finished.wait(_STOP_POLL_S):
-            if handle is not None and handle.stop_requested:
-                return None
-            if time.monotonic() >= deadline:
-                if pump.receiving:
-                    self._evict_voice(lang)
-                raise timed_out
+        stderr: bytes | None = None
+        while stderr is None and pump.voice_error is None:
+            try:
+                stderr = proc.communicate(timeout=_STOP_POLL_S)[1] or b""
+            except subprocess.TimeoutExpired:
+                if handle is not None and handle.stop_requested:
+                    return None
+                if time.monotonic() >= deadline:
+                    if pump.receiving:
+                        self._evict_voice(lang)
+                    raise timed_out from None
         if handle is not None and handle.stop_requested:
             return None
+        # A player that played everything exits just before the pump reports itself finished.
+        if stderr is not None and not pump.finished.wait(_STOP_POLL_S):
+            pump.player_gone = True
+            return stderr
         if pump.voice_error is not None:
             self._evict_voice(lang)
             if isinstance(pump.voice_error, (OSError, http.client.HTTPException)):
@@ -846,16 +856,12 @@ class Speaker:
                 error_text = f"{type(pump.voice_error).__name__}: {pump.voice_error}"
                 raise RuntimeError(f"{self._engine.name} voice stream failed: {error_text}") from pump.voice_error
             raise pump.voice_error
-        try:
-            _, stderr = proc.communicate(timeout=max(0.0, deadline - time.monotonic()))
-        except subprocess.TimeoutExpired as exc:
-            raise timed_out from exc
-        return stderr or b""
+        return stderr
 
     def _handle_stop(self, handle: SpeechHandle) -> None:
         """Called by :meth:`SpeechHandle.stop`. If *handle* is the job the
-        worker is currently on, terminates its in-flight playback (a
-        mid-synthesis stop is instead noticed by
+        worker is currently on, terminates its in-flight playback (a stop
+        while synthesizing to a file is instead noticed by
         :meth:`_synthesize_with_timeout`'s own poll -- there's no live
         process to terminate yet). Otherwise -- still queued, or already
         finished -- there's nothing for the worker to interrupt right now,
