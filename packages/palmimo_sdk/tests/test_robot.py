@@ -1008,7 +1008,7 @@ class _DroopedNeckDriver(_GlideDriver):
         self.neck = neck
         self.follows = tuple(follows)  # the neck motors the caught head lets move
         self.lag = lag  # writes a goal takes to show up in the read position
-        self.reach = reach or {}  # highest tick each neck motor can get to against the head's weight
+        self.reach = reach or {}  # lowest tick each neck motor can get to
         self.bits = dict.fromkeys(NECK_MOTORS, 0) | (bits or {})
         self.latch_on_write: int | None = None
         self.gain_calls: list[tuple[int | None, tuple[str, ...] | None]] = []
@@ -1020,7 +1020,7 @@ class _DroopedNeckDriver(_GlideDriver):
         super().write_positions(positions)
         if len(self.writes) > self.lag:
             goals = self.writes[-1 - self.lag]
-            self.neck = self.neck | {n: min(goals[n], self.reach.get(n, goals[n])) for n in self.follows}
+            self.neck = self.neck | {n: max(goals[n], self.reach.get(n, goals[n])) for n in self.follows}
         if self.latch_on_write == len(self.writes):
             self.bits["neck_pitch1"] = 0x20
 
@@ -1043,10 +1043,12 @@ def test_wake_unhooks_a_drooped_neck_before_the_legs_rise(monkeypatch: pytest.Mo
     writes = driver.writes
     lift = writes.index(next(w for w in writes if w["neck_pitch1"] != 2400))
     assert [w["neck_pitch1"] for w in writes[:lift]] == [2400] * lift
-    assert writes[lift - 1]["neck_pitch2"] >= 2200 + robot_module._NECK_UNHOOK_CLEAR
+    assert writes[lift - 1]["neck_pitch2"] <= 2200 - robot_module._NECK_UNHOOK_CLEAR
+    assert all(w["neck_pitch2"] <= 2200 for w in writes)  # chin down presses a caught shade into the edge
     assert all(abs(b["neck_pitch2"] - a["neck_pitch2"]) <= 10 for a, b in itertools.pairwise(writes[: lift + 1]))
     legs_move = writes.index(next(w for w in writes if w["leg_1_pitch1"] != 1800))
-    assert {n: writes[legs_move - 1][n] for n in NECK_MOTORS} == {n: targets[n] for n in NECK_MOTORS}
+    assert writes[legs_move - 1]["neck_pitch1"] == targets["neck_pitch1"]
+    assert writes[legs_move - 1]["neck_pitch2"] == targets["neck_pitch2"] - robot_module._NECK_LIFT_CHIN_UP
     assert writes[-1] == targets
 
 
@@ -1078,25 +1080,26 @@ def test_wake_waits_for_a_trailing_neck_to_clear_the_edge_before_lifting(monkeyp
     robot = Palmimo(driver=cast(ServoDriver, driver))
     robot.wake(duration=0.1)
     lift = driver.writes.index(next(w for w in driver.writes if w["neck_pitch1"] != 2400))
-    assert lift > round(robot_module._NECK_UNHOOK_S * robot.fps)  # kept pushing past the ramp
-    assert driver.writes[lift - 1 - driver.lag]["neck_pitch2"] >= 2200 + robot_module._NECK_UNHOOK_CLEAR
+    assert lift > round(robot_module._NECK_UNHOOK_S * robot.fps)  # kept tilting past the ramp
+    assert driver.writes[lift - 1 - driver.lag]["neck_pitch2"] <= 2200 - robot_module._NECK_UNHOOK_CLEAR
     assert driver.writes[-1] == robot._neutral_targets()
 
 
-def test_wake_lifts_a_free_head_the_push_cannot_raise_to_the_clear_mark(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_wake_lifts_soon_after_the_ramp_when_a_trailing_chin_stalls_short(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(time, "sleep", lambda s: None)
-    reach = {"neck_pitch2": _WEDGED_NECK["neck_pitch2"] + 124}  # where neck_pitch2 saturated on hardware (#247)
-    driver = _DroopedNeckDriver(dict(_WEDGED_NECK), reach=reach)
+    reach = {"neck_pitch2": _WEDGED_NECK["neck_pitch2"] - 75}
+    driver = _DroopedNeckDriver(dict(_WEDGED_NECK), lag=45, reach=reach)
     robot = Palmimo(driver=cast(ServoDriver, driver))
     robot.wake(duration=0.1)
-    assert max(w["neck_pitch2"] for w in driver.writes) == _WEDGED_NECK["neck_pitch2"] + robot_module._NECK_UNHOOK_TICKS
+    tilt = driver.writes.index(next(w for w in driver.writes if w["neck_pitch1"] != 2400))
+    assert tilt <= round(2.4 * robot.fps)  # neck_pitch2 latched Overload after 3.7 s of straining on hardware
     assert driver.writes[-1] == robot._neutral_targets()
 
 
 @pytest.mark.parametrize(
     ("follows", "stuck"),
     [((), "neck_pitch2 did not move from 2200"), (("neck_pitch2", "neck_yaw"), "neck_pitch1 stopped at 2400")],
-    ids=["cannot_push_forward", "cannot_lift"],
+    ids=["cannot_tip_the_chin_up", "cannot_lift"],
 )
 def test_wake_relieves_the_goals_and_raises_when_the_head_stays_caught(
     monkeypatch: pytest.MonkeyPatch, follows: tuple[str, ...], stuck: str

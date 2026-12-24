@@ -266,26 +266,27 @@ resting with its shade caught on the torso plate edge, and gliding every joint
 together would push it into the edge until the neck latches Overload. The neck
 then rises first and alone, while the legs hold where they lie at *start_gain*:
 
-1. `neck_pitch2` pushes the head forward, `neck_pitch1` held: its goal eases
-   400 ticks ahead (1.5 s), and the push holds until `neck_pitch2` reads 250
-   ticks past where it started, stops rising, or 3 s pass. The servo trails its
-   goal by up to a second under the head's weight, so this step waits on the
-   read position. `neck_pitch2` alone cannot always raise a free head 250 ticks
-   (on some robots it saturates near +125), so a push that stops short is not a
-   fault: the lift decides. A push that never moves `neck_pitch2` at all stops
-   the wake before the lift.
-2. The three neck joints glide in a straight line from where the push left them
-   to their targets (1.6 s), then hold at least 0.2 s, until `neck_pitch1` reads
-   within 200 ticks of its target.
+1. `neck_pitch2` tips the chin up, `neck_pitch1` held: its goal eases 330 ticks
+   ahead (1.5 s), and the tilt lasts until `neck_pitch2` reads 190 ticks past
+   where it started, stops moving, or 3 s pass. The servo trails its goal by up
+   to a second under the head's weight, so this step waits on the read position.
+   A tilt that stops short is not a fault: the lift decides. A tilt that never
+   moves `neck_pitch2` at all stops the wake before the lift.
+2. The three neck joints glide to their targets (2.2 s), with `neck_pitch2` 100
+   ticks chin-up of its target, then hold at least 0.2 s, until `neck_pitch1`
+   reads within 200 ticks of its target.
 
-A joint counts as stopped when it gets less than 5 ticks closer to its goal in
-1.5 s while still short of it. The legs then glide as usual, so waking from a
-drooped pose takes about 3-5 s longer. `wake()` stops instead, rewriting every
+A joint counts as stopped when it gets less than 5 ticks closer to its goal
+while still short of it, in 0.8 s from the end of the 1.5 s ease for the tilt or
+in 1.5 s for the lift. The legs then glide as usual while `neck_pitch2` eases
+down to its target. It reaches that target from the chin-up side whichever pose
+it woke from, so servo friction leaves the head at the same angle. Waking from a
+drooped pose takes about 4-6 s longer. `wake()` stops instead, rewriting every
 goal to the pose read at that moment and raising `WakeAbortedError` with the
 legs not risen, when any of:
 
-- **The head could not get forward.** `neck_pitch2` gets no more than 5
-  ticks past its start during the push. `latched` is empty; free the head by
+- **The chin could not tip up.** `neck_pitch2` gets no more than 5
+  ticks past its start during the tilt. `latched` is empty; free the head by
   hand and call `wake()` again.
 - **The head did not rise.** `neck_pitch1` stops more than 200 ticks short of
   its target during the lift, or is still that far from it 2 s into the hold.
