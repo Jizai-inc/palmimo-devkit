@@ -34,16 +34,10 @@ per entry point, because it is the part that genuinely must differ.
 The three are **correctly different**. Picking one idiom for all of them breaks
 at least one:
 
-- An in-loop handler on the wake-word agent would never fire: `listen_loop`
-  blocks in `Subscription.__next__` → `queue.Queue.get()` and reaches no
-  `await` while waiting for audio. This is exactly why Ctrl-C did not stop that
-  agent at all (3/3 on hardware) — `asyncio.Runner`'s own SIGINT handler calls
-  `task.cancel()`, which was recorded and never delivered.
-- A flag on the realtime session would sit unread indefinitely (or until an
-  explicit `--seconds` limit elapsed): its
-  services block on the socket, the camera queue, or a mic read rather than
-  polling one — past a service manager's stop timeout, which then SIGKILLs the
-  process with the park unrun.
+- A loop blocked synchronously on a microphone queue reaches no `await`
+  while waiting for audio, so task cancellation is never delivered.
+- An asynchronous loop that never polls a stop flag needs a task
+  cancellation or a stop event to wake up.
 - An exception raised from an OS handler unwinds at whatever bytecode happened
   to be executing, which loses a cooperative loop's own idea of where it is safe
   to stop, and makes anything the handler touches a re-entrancy hazard (a
@@ -52,21 +46,10 @@ at least one:
 
 ## Where this is used today
 
-This page describes the shared half and the rule for picking a delivery. The
-entry points in this repository have **not** all moved onto it yet:
-
 | Entry point | Today |
 |---|---|
 | A user script (`with Palmimo() as robot:`) | Covered. `Palmimo.disconnect()` enforces the rule on its own — see below — without the caller touching this module. |
-| MCP server (`palmimo_sdk/mcp/__main__.py`) | Parks on a terminating signal, using its own equivalent of `interrupt_on_signals` plus `_signals.signals_ignored`. It moves onto this module in a follow-up; the behaviour does not change when it does. |
-| companion pipeline CLI / TUI | Covered. The CLI stops through `loop_stop_on_signals` and ignores every later stop signal, SIGINT included, for the whole of `Runtime.aclose()` — so a second Ctrl+C does not shorten that teardown. The TUI turns SIGTERM/SIGHUP into `KeyboardInterrupt` through `interrupt_on_signals`, nested in `signals_ignored(*TERMINATING_SIGNALS)` so they stay ignored from there into the park; on that path it parks the robot without running the rest of `aclose()`. |
-| wake-word agent (`examples/agents/wakeword/palmimo_wakeword_agent/main.py`) | Covered. `interrupt_on_signals` turns SIGTERM/SIGHUP into `KeyboardInterrupt` over `connect()` and the mic open; `stop_flag_on_signals` covers the listen loop, which checks the flag once per chunk and cancels a command in flight. A second signal inside the loop falls through to the enclosing raising handler. Both sit inside `signals_ignored(*TERMINATING_SIGNALS)`, and every path ends at `park()` in a `finally` — with the leg return when the loop ended on its stop check, without it after an interrupt. A loop blocked on a mic that has stopped delivering never reaches the check; the second signal is the way out there. |
-| companion realtime | Not yet. It carries its own stop handling, and moves onto this module separately. |
-
-Adding the module before its callers is deliberate: it is the half that has to
-be identical everywhere, and a guard that only some entry points can reach is
-worth having before every entry point can reach it. The migrations are
-mechanical once the shape is picked from the table above.
+| MCP server (`palmimo_sdk/mcp/__main__.py`) | Parks on a terminating signal, using its own equivalent of `interrupt_on_signals` plus `_signals.signals_ignored`. |
 
 ## The signal set
 
@@ -99,7 +82,7 @@ which skips opening a session nobody asked for. The part of the connect that
 has torque on (the bus connect and the wake glide) is bounded; the steps before
 it, which can take as long as a camera open or a voice download does, run with
 torque off — unless the driver was connected before the facade was built, as
-the MCP server and the wake-word agent do to probe the port, in which case
+the MCP server does to probe the port, in which case
 torque is on throughout.
 
 Reading that flag decides which shape the window uses. `loop_stop_on_signals`

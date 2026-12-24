@@ -508,7 +508,7 @@ def test_signals_ignored_survives_a_previous_handler_that_came_from_outside_pyth
 def test_interrupt_on_signals_survives_a_previous_handler_from_outside_python(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Its finally wraps the park on the wake-word agent, so a raise there escapes park()."""
+    """Restoring the handler must succeed even when the park is inside the context."""
     real = signal.signal
 
     def report_no_previous_handler(signum: int, handler: Any) -> Any:

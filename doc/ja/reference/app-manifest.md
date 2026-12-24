@@ -1,25 +1,25 @@
 # アプリマニフェスト — `palmimo.toml`
 
-Palmimo に搭載するアプリ（このリポジトリのサンプルのような、 `pyproject.toml` ベースの Python プロジェクト）は、ルートに置く 1 つの静的ファイル、 `palmimo.toml` で自身を宣言します。ホストはこのファイルだけを読み、アプリをカタログに掲載し、パラメーターフォームを構築して起動します。これらの情報を得るためにアプリの Python コードをインポートしたり実行したりすることはありません。`schema` はマニフェスト自体のバージョンを宣言します。将来、この形式に互換性のない変更を加える場合は値を上げます。
+Palmimo に搭載するアプリ（`pyproject.toml` ベースの Python プロジェクト）は、ルートに置く 1 つの静的ファイル、 `palmimo.toml` で自身を宣言します。ホストはこのファイルだけを読み、アプリをカタログに掲載し、パラメーターフォームを構築して起動します。これらの情報を得るためにアプリの Python コードをインポートしたり実行したりすることはありません。`schema` はマニフェスト自体のバージョンを宣言します。将来、この形式に互換性のない変更を加える場合は値を上げます。
 
 ## 例
 
-`examples/teleop/palmimo.toml` の全文です。
+カメラ付きダッシュボードのマニフェスト例です。
 
 ```toml
 schema = 1
-name = "teleop"
-description = "Drive Palmimo from a phone or laptop browser over WebSocket, with live MJPEG camera video, on the same LAN."
-command = ["palmimo-teleop", "--port", "{port}", "{no_camera}"]
+name = "camera-dashboard"
+description = "View the live camera feed in a browser on the local network."
+command = ["camera-dashboard", "--port", "{port}", "{no_camera}"]
 url = "http://{host}:{port}/"
-devices = ["camera", "motor_display"]
+devices = ["camera"]
 
 [params.port]
 type = "int"
 default = 8000
 min = 1024
 max = 65535
-description = "HTTP/WebSocket port the teleop web app is served on."
+description = "HTTP port for the dashboard."
 
 [params.no_camera]
 type = "bool"
@@ -30,27 +30,27 @@ description = "Disable the head camera video feed."
 
 ## ファイル名
 
-アプリのディレクトリには複数のマニフェストを含められます。ファイル名は `palmimo.toml` （デフォルト）、または `palmimo.<variant>.toml` とし、`<variant>` は `^[a-z][a-z0-9-]{0,39}$` に一致する必要があります。ディレクトリ内のそれ以外の名前（`palmimo_backup.toml`、 `palmimo.TOML`、`palmimo..toml`）はマニフェストとはみなされず、無視されます。各マニフェストファイルは、それぞれ独自の `name` を持つ独立したアプリで、この名前はカタログ内で一意です。アプリを名前で起動するホストは、マニフェストの指定がなければ `palmimo.toml` を読みます。`examples/agents/companion/palmimo.realtime.toml` がその例です。同じディレクトリの `palmimo.toml` はカスケード型パイプラインのアプリ、 `palmimo.realtime.toml` は OpenAI Realtime の音声ランタイムです。この 2 つは必要な環境変数とデバイスが異なるためです。
+アプリのディレクトリには複数のマニフェストを含められます。ファイル名は `palmimo.toml` （デフォルト）、または `palmimo.<variant>.toml` とし、`<variant>` は `^[a-z][a-z0-9-]{0,39}$` に一致する必要があります。ディレクトリ内のそれ以外の名前（`palmimo_backup.toml`、 `palmimo.TOML`、`palmimo..toml`）はマニフェストとはみなされず、無視されます。各マニフェストファイルは、それぞれ独自の `name` を持つ独立したアプリで、この名前はカタログ内で一意です。アプリを名前で起動するホストは、マニフェストの指定がなければ `palmimo.toml` を読みます。たとえば、同じディレクトリの `palmimo.realtime.toml` では、既定のアプリとは異なる名前、環境変数、デバイスを宣言できます。
 
 ## 表示用の翻訳
 
-マニフェストには、`palmimo.toml.i18n.json` や `palmimo.realtime.toml.i18n.json` のように、`<マニフェストのファイル名>.i18n.json` という JSON ファイルを添えられます。表示用のテキストだけを含みます。マニフェスト自体は schema 1 のままで、古いホストは翻訳ファイルを無視し、元の説明を表示します。
+マニフェストには `<manifest filename>.i18n.json` という名前の補助 JSON ファイル（`palmimo.toml.i18n.json` や `palmimo.realtime.toml.i18n.json`）を添付できます。表示用の文言だけを含み、schema 1 と schema 2 のどちらのマニフェストにも添付できます。アセットの翻訳には schema 2 のアセット宣言が必要です。補助ファイル自身の schema は 1 で、古いホストは補助ファイルを無視して元の説明を使います。
 
 ```json
 {
   "schema": 1,
   "translations": {
     "ja": {
-      "description": "ブラウザからPalmimoを遠隔操作します。",
-      "params.port": "遠隔操作画面に使うポート番号です。"
+      "description": "ブラウザでカメラのライブ映像を表示します。",
+      "params.port": "ダッシュボードに使う HTTP ポートです。"
     }
   }
 }
 ```
 
-メッセージキーは `description`、`env.<NAME>`、`params.<name>`、`tags.<tag>` で、マニフェストで宣言した項目を参照する必要があります。`<tag>` は[タグ](#タグ)と同じ規則で正規化し、`tag_key` で照合します。1 つのロケールで、正規化すると同じ `tag_key` になる `tags.*` のキーが 2 つあれば拒否します。返されるキーは `tags.<tag_key>` です。参照検証器は未宣言のタグを拒否します。サムネイルは翻訳しません。値は空白だけではない最大 200 文字の文字列です。ファイルは最大 64 KiB で、シンボリックリンクは使用できず、1〜32 個のロケールを含められます。ロケールは `ja`、`en`、`ja-jp` のように、小文字の言語コードと任意のハイフン区切りのサブタグで指定します。
+メッセージキーは `description`、`env.<NAME>`、`params.<name>`、`tags.<tag>`、`assets.<name>`（アセットの `description` の翻訳）、`assets.<name>.params.<sid>` で、マニフェストで宣言した項目を参照する必要があります。`<tag>` は[タグ](#タグ)と同じ規則で正規化し、`tag_key` で照合します。1 つのロケールで、正規化すると同じ `tag_key` になる `tags.*` のキーが 2 つあれば拒否します。返されるキーは `tags.<tag_key>` です。参照検証器は未宣言のタグを拒否します。サムネイルは翻訳しません。値は空白だけではない最大 200 文字の文字列です。ファイルは最大 64 KiB で、シンボリックリンクは使用できず、1〜32 個のロケールを含められます。ロケールは `ja`、`en`、`ja-jp` のように、小文字の言語コードと任意のハイフン区切りのサブタグで指定します。
 
-Portal は UI の言語に従い、完全一致するロケール、基本言語、マニフェストの元のテキストの順で各項目を選びます。UI の言語を切り替えても、起動パラメーターやロボットが話す言語は変わりません。不明なキーや不正な任意の翻訳は Portal が読み捨て、参照検証器はカタログの生成時に拒否します。カタログは永続キャッシュを経由する場合も同じ `translations` マップを保持します。翻訳はアプリ台帳の実行設定スナップショットには含まれません。
+Portal は UI の言語に従い、完全一致するロケール、基本言語、マニフェストの元のテキストの順で各項目を選びます。UI の言語を切り替えても、起動パラメーターやロボットが話す言語は変わりません。不明なキーや不正な任意の翻訳は Portal が読み捨て、参照検証器は拒否します。翻訳はアプリ台帳の実行設定スナップショットには含まれません。
 
 ## アプリの識別情報
 
@@ -58,11 +58,13 @@ Portal は UI の言語に従い、完全一致するロケール、基本言語
 
 `name` は ID の名前部分のデフォルト値であり、カタログ上のアプリの表示名にすぎません。あらゆるインストール元を通して一意である必要はありません。インストール時にデバイス上の既存アプリと衝突する場合、ホストは名前部分に `-2`、`-3` などを付けます。また、インストールする人は完了前に名前を変更できます。名前空間がすでに組織やベンダーを表しているため、 `name` にそれらを含めないでください。`palmimo-` などの接頭辞は不要です。
 
+ID はインストール時に決まり、その後は変わりません。後の版で `name` が変わっても、アプリを更新したときの ID は同じままで、ID と並べて表示される名前だけが新しいマニフェストに合わせて変わります。[apps.palmimo.dev](https://apps.palmimo.dev) に登録したアプリのアプリ名も同じく変わりません。サイトは登録時の `name` をアプリ名とし、サイトから入れるデバイスには ID の名前部分のデフォルト値として渡します。後の版で `name` が変わっても、アプリ名は変わりません。
+
 ## フィールド
 
 | キー | 型 | 必須 | 規則 |
 |---|---|---|---|
-| `schema` | int | はい | 現在は `1` のみ受け付けます |
+| `schema` | int | はい | `1` または `2` です。schema `2` では省略可能な `[assets]` テーブルを使えます。schema 2 より前のホストは schema 2 を拒否し、アセットなしで起動する代わりに、新しいホストが必要なアプリとして掲載します |
 | `name` | string | はい | `^[a-z][a-z0-9-]{0,39}$` に一致する必要があります。用途は[アプリの識別情報](#アプリの識別情報)を参照してください |
 | `description` | string | はい | 1〜200 文字。カタログの 1 行の概要です |
 | `command` | 文字列の配列 | はい | 実行する argv です。シェル文字列ではなく配列なので、シェルが解析することはありません。各要素に 1 つ以上の `{param}` プレースホルダーを含められます |
@@ -72,8 +74,9 @@ Portal は UI の言語に従い、完全一致するロケール、基本言語
 | `devices` | 文字列の配列 | いいえ | `camera`、`audio`、`motor_display` の部分集合です。省略した場合（または空の場合）、デバイスは一切開きません |
 | `[env.<NAME>]` | テーブル | いいえ | アプリが読み取る環境変数ごとに 1 つのテーブルです。[環境変数](#環境変数)を参照してください |
 | `[params.<name>]` | テーブル | いいえ | 起動時のパラメーターごとに 1 つのテーブルです。[パラメーター](#パラメーター)を参照してください |
+| `[assets]` | テーブル | いいえ（schema 2 のみ） | アプリが再生する顔ディスプレイのアセットです。[ディスプレイのアセット](#ディスプレイのアセット)を参照してください |
 
-参照検証器は、作者のタイプミスを検出するため、この表にないトップレベルのキーを拒否します。今後の Portal は前方互換性のため、不明なトップレベルのキーを読み捨てます。不明なキーを拒否する古い Portal では、`thumbnail` または `tags` を宣言したアプリをインストールできません。インストールに失敗したら Portal を更新してください。
+参照検証器は、作者のタイプミスを検出するため、この表にないトップレベルのキーを拒否します。新しい Portal は前方互換性のため、不明なトップレベルのキーを読み捨てます。不明なキーを拒否する古い Portal では、`thumbnail` または `tags` を宣言したアプリをインストールできません。schema 2 とディスプレイのアセットにはそれらに対応したホストが必要です。インストールに失敗したら Portal を更新してください。
 
 ## サムネイル
 
@@ -125,11 +128,57 @@ Portal は UI の言語に従い、完全一致するロケール、基本言語
 
 プレースホルダー名のうち 2 つは予約されており、パラメーターとして宣言しません。`{host}` （デバイスのホスト名）と `{app_dir}`（アプリ自身のディレクトリの絶対パス）です。`command` または `url` で使うその他のプレースホルダーは、すべて宣言済みのパラメーター名である必要があります。未定義のものは、参照検証器における不明なトップレベルのキーと同様に検証エラーです。プレースホルダー名のタイプミスによって、実際の値の代わりにリテラルの `{typo}` が気づかれないまま argv に渡されることを防ぎます。
 
+## ディスプレイのアセット
+
+schema 2 のマニフェストは、アプリが再生する顔ディスプレイのアセットを宣言します。ホストはインストール時に各ファイルを変換し（変換できなければインストールを失敗させます）、アプリの起動前にディスプレイへ書き込みます。SDK の呼び出しでは、インストール時のアプリ ID を埋め込まずアセット名だけを使えます。解決と所有者の規則は[表示名](api-reference.md#表示名)を参照してください。[通信プロトコル](display-protocol.md)は ID 全体を使います。
+
+```toml
+schema = 2
+
+[assets.welcome]
+file = "assets/welcome.json"      # Lottie, GIF, PNG, or JPEG
+description = "A welcoming smile for a visitor who just arrived."
+tags = ["greeting"]
+
+[assets.welcome.params.eye_color]
+description = "Eye colour as RGBA, 0-1 each."
+```
+
+| キー | 型 | 必須 | 規則 |
+|---|---|---|---|
+| `[assets.<name>]` | テーブル | — | `<name>` は `^[a-z0-9][a-z0-9._-]{0,39}$` に一致し、`include` ではありません |
+| `file` | string | はい | アプリのディレクトリ内の相対パスです。`..` とシンボリックリンクは使えません。Lottie（`.json`）、GIF、PNG、JPEG を受け付けます |
+| `description` | string | はい | 1〜200 文字。いつ使うアセットかをエージェントに伝えます |
+| `tags` | 文字列の配列 | いいえ | 各要素は `^[a-z0-9-]{1,32}$` に一致します。アプリはタグで語彙を絞ります。省略時は `[]` です |
+| `[assets.<name>.params.<sid>]` | テーブル | いいえ | 実行時に変更する Lottie スロットごとに宣言します。`<sid>` は `^[a-z0-9_]{1,32}$` に一致し、そのファイルに存在する必要があります。`description`（1〜200 文字）は必須です。パラメーターを持てるのは Lottie だけです。未宣言のスロットは既定値のままで、エージェントには提示しません |
+| `[assets] include` | string | いいえ | アプリ内の TOML ファイルです（相対パス、`..` とシンボリックリンクは禁止）。唯一のトップレベルキー `assets` に同じ形式の宣言を含みます。`file` はマニフェストと同様、アプリのディレクトリからの相対パスです。取り込み先に `include` は書けず、両ファイルで名前を重複できません |
+
+Lottie ファイルは、マーカーでくり返し方を選べます。`loop` という名前のマーカーを置くと、1 回通して再生した後はその位置からくり返します。`once` を置くと、1 回だけ再生して待機画面へ戻ります。どちらもなければ全体をくり返します。細かい規則は [Display assets](https://github.com/Jizai-inc/palmimo-image/blob/main/doc/display-assets.md) にあります。
+
+ホストは標準アセットとこのアプリのアセットがディスプレイの容量に収まるか検査し、収まらなければインストールを拒否します。実行中は、取り込みを展開して翻訳を添付した解決済みの宣言を `/run/palmimo/apps/<app ID>/assets.json` に書きます。アプリが読み取れ、`palmimo_sdk` はここからアプリの語彙を作ります。種類とスロットの次元はこのファイルではなく実機の `ASSET INFO` から得るため、標準アセットが差し替えられていても正しい情報になります。
+
+```json
+{
+  "schema": 1,
+  "assets": [
+    {
+      "id": "zip.my-app/welcome",
+      "description": "A welcoming smile for a visitor who just arrived.",
+      "tags": ["greeting"],
+      "params": {"eye_color": {"description": "Eye colour as RGBA, 0-1 each."}},
+      "translations": {"ja": {"description": "来場者を迎える笑顔", "params.eye_color": "目の色（RGBA、各 0〜1）"}}
+    }
+  ]
+}
+```
+
+標準アセットは同じ形式のファイルで説明し、platform が `/usr/local/share/palmimo/display-assets/catalog.json` に配置します。アプリは標準アセットと自分のアセットを再生でき、`palmimo_sdk` はそれ以外を提示しません。
+
 ## 検証規則
 
 次のいずれかに当てはまると、参照検証器はマニフェストを拒否します。
 
-- `schema` が `1` ではない
+- `schema` が `1` でも `2` でもない、または `schema = 1` で `[assets]` を使っている
 - 不明なトップレベルのキーがある
 - `name` が指定のパターンに一致しない
 - `thumbnail` または `tags` が上記の規則に違反する
@@ -149,15 +198,11 @@ Portal は UI の言語に従い、完全一致するロケール、基本言語
 - `bool` パラメーターに `flag` がない
 - `bool` パラメーターのプレースホルダーが、要素全体ではなく、より大きな要素の中に混在している
 
-## 公式カタログ
+- `[assets.<name>]` に不明なキー、パターン外の名前、`file` または `description` の欠落、アプリ外やシンボリックリンクの先の `file`、パターン外のタグがある
+- `[assets.<name>.params.<sid>]` に `description` がない
+- `[assets] include` が存在しないファイル、アプリ外やシンボリックリンクの先のファイル、`assets` 以外のトップレベルキーを持つファイル、さらに `include` を持つファイル、名前が重複するファイルを指す
+- `[assets.<name>.params.<sid>]` が Lottie ファイルにないスロットを指す、または Lottie 以外のアセットに指定されている
 
-サンプルのリリースには、公式アプリを掲載するホスト向けに生成されたカタログが含まれます。各エントリーの `source` は、アプリの Git リポジトリ、`subdir`、マニフェスト（`palmimo.toml` 以外の場合）、リリースタグを示します。また、カタログ生成時にリリースタグが指していたコミット SHA を `commit` として含みます。ホストは公式アプリをインストールする前に、タグをチェックアウトした結果がその SHA に一致することを確かめる必要があります。これにより、リリース後に移動されたタグを拒否します。
+## アプリのマニフェスト
 
-## このリポジトリ内のファイル
-
-| パス | 役割 |
-|---|---|
-| [examples/teleop/palmimo.toml](../../../examples/teleop/palmimo.toml) | 上記の例 |
-| [examples/agents/companion/palmimo.toml](../../../examples/agents/companion/palmimo.toml) | コンパニオンエージェントのマニフェスト |
-| [examples/agents/companion/palmimo.realtime.toml](../../../examples/agents/companion/palmimo.realtime.toml) | コンパニオンの OpenAI Realtime 音声ランタイム。同じディレクトリ内の別アプリです |
-| [examples/agents/wakeword/palmimo.toml](../../../examples/agents/wakeword/palmimo.toml) | ウェイクワードエージェントのマニフェスト |
+公式アプリのマニフェストは [palmimo-apps](https://github.com/Jizai-inc/palmimo-apps) にあります。[palmimo-app-template](https://github.com/Jizai-inc/palmimo-app-template) はアプリ開発用の雛形です。公開アプリは [apps.palmimo.dev](https://apps.palmimo.dev) に掲載されます。

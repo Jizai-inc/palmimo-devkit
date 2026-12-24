@@ -1,7 +1,6 @@
 # App Manifest — `palmimo.toml`
 
-An app that ships on Palmimo (a `pyproject.toml`-based Python project like the
-examples in this repository) declares itself with one static file at its
+An app that ships on Palmimo (a `pyproject.toml`-based Python project) declares itself with one static file at its
 root, `palmimo.toml`. A host reads only this file to list an app in a
 catalog, build its parameter form, and launch it — it never imports or runs
 the app's Python to find that out. `schema` declares the manifest's own
@@ -9,22 +8,22 @@ version; a future incompatible change to this format raises it.
 
 ## Example
 
-`examples/teleop/palmimo.toml`, in full:
+A manifest for a dashboard with a camera feed.
 
 ```toml
 schema = 1
-name = "teleop"
-description = "Drive Palmimo from a phone or laptop browser over WebSocket, with live MJPEG camera video, on the same LAN."
-command = ["palmimo-teleop", "--port", "{port}", "{no_camera}"]
+name = "camera-dashboard"
+description = "View the live camera feed in a browser on the local network."
+command = ["camera-dashboard", "--port", "{port}", "{no_camera}"]
 url = "http://{host}:{port}/"
-devices = ["camera", "motor_display"]
+devices = ["camera"]
 
 [params.port]
 type = "int"
 default = 8000
 min = 1024
 max = 65535
-description = "HTTP/WebSocket port the teleop web app is served on."
+description = "HTTP port for the dashboard."
 
 [params.no_camera]
 type = "bool"
@@ -41,32 +40,33 @@ An app directory may ship more than one manifest: a file named `palmimo.toml`
 `palmimo.TOML`, `palmimo..toml`) is not a manifest and is ignored. Each
 manifest file is an independent app with its own `name`, unique across the
 catalog; a host that launches an app by name with none given reads
-`palmimo.toml`. `examples/agents/companion/palmimo.realtime.toml` is an
-example: the same directory's `palmimo.toml` is the cascaded pipeline app,
-and `palmimo.realtime.toml` is the OpenAI Realtime voice runtime, because the
-two need different env vars and devices.
+`palmimo.toml`. For example, `palmimo.realtime.toml` in the same directory
+can declare a different app name, environment variables, and devices.
 
 ## Display translations
 
 A manifest may have a companion JSON file named `<manifest filename>.i18n.json`:
 `palmimo.toml.i18n.json` or `palmimo.realtime.toml.i18n.json`, for example.
-It contains display text only. The manifest itself remains schema 1 and older
-hosts ignore the companion, retaining the original descriptions.
+It contains display text only and can accompany a schema 1 or schema 2 manifest.
+Asset translations require schema 2 asset declarations. The companion file uses
+its own schema 1; older hosts ignore it, retaining the original descriptions.
 
 ```json
 {
   "schema": 1,
   "translations": {
     "ja": {
-      "description": "ブラウザからPalmimoを遠隔操作します。",
-      "params.port": "遠隔操作画面に使うポート番号です。"
+      "description": "ブラウザでカメラのライブ映像を表示します。",
+      "params.port": "ダッシュボードに使う HTTP ポートです。"
     }
   }
 }
 ```
 
-Message keys are `description`, `env.<NAME>`, `params.<name>`, or `tags.<tag>` and must
-refer to fields declared by that manifest. Two `tags.*` keys that normalize to
+Message keys are `description`, `env.<NAME>`, `params.<name>`, `tags.<tag>`,
+`assets.<name>` (translates the asset's `description`), or
+`assets.<name>.params.<sid>` and must refer to fields declared by that
+manifest. Two `tags.*` keys that normalize to
 the same `tag_key` in one locale are rejected. The `<tag>` suffix follows the
 [tag normalization rules](#tags) and is matched by `tag_key`; returned keys
 use `tags.<tag_key>`. Undeclared tags are rejected by the reference validator.
@@ -79,8 +79,7 @@ The Portal selects each field using its UI language: exact locale first,
 then the base language, then the manifest's original text. Switching the UI
 language changes neither launch parameters nor the robot's spoken language.
 Unknown keys and malformed optional translations are ignored by Portal;
-the reference validator rejects them when building a catalog. The catalog
-carries the same `translations` map, including through the persisted cache.
+the reference validator rejects them.
 Translations are not part of the executable-settings snapshot in the app ledger.
 
 ## App identity
@@ -99,11 +98,19 @@ person installing it can rename it before install completes. Because the
 namespace already carries the organization or vendor, avoid putting one in
 `name` — no `palmimo-` or similar prefix.
 
+The ID is fixed once the app is installed. If a later version changes
+`name`, updating the app keeps the same ID; only the name the host shows
+next to the ID follows the new manifest. An app registered on
+[apps.palmimo.dev](https://apps.palmimo.dev) keeps its app name the same
+way: the site takes it from `name` at registration, offers it as the default
+name part of the ID to devices that install the app from the site, and does
+not change it when a later version changes `name`.
+
 ## Fields
 
 | Key | Type | Required | Rule |
 |---|---|---|---|
-| `schema` | int | yes | Only `1` is accepted today |
+| `schema` | int | yes | `1` or `2`; schema `2` enables the optional `[assets]` table. A host that predates schema 2 rejects a schema 2 manifest, so the app is listed as needing a newer host instead of running without its assets |
 | `name` | string | yes | Must match `^[a-z][a-z0-9-]{0,39}$` — see [App identity](#app-identity) for what it is used for |
 | `description` | string | yes | 1-200 characters. The catalog's one-line summary |
 | `command` | array of strings | yes | The argv to execute. An array, not a shell string, so no shell ever parses it; an element may contain one or more `{param}` placeholders |
@@ -113,11 +120,13 @@ namespace already carries the organization or vendor, avoid putting one in
 | `devices` | array of strings | no | A subset of `camera`, `audio`, `motor_display`. Omitted (or empty) opens no device at all |
 | `[env.<NAME>]` | table | no | One table per environment variable the app reads — see [Environment variables](#environment-variables) |
 | `[params.<name>]` | table | no | One table per launch-time parameter — see [Parameters](#parameters) |
+| `[assets]` | table | no (schema 2 only) | Face-display assets the app plays — see [Display assets](#display-assets) |
 
 The reference validator rejects top-level keys not in this table to catch
 author typos. Newer Portal releases ignore unknown keys for forward compatibility;
 older Portal releases that reject unknown keys cannot install apps declaring
-`thumbnail` or `tags`. If installation fails, update Portal.
+`thumbnail` or `tags`. Schema 2 and display assets require a host that supports
+them. If installation fails, update Portal.
 
 ## Thumbnail
 
@@ -212,11 +221,73 @@ a declared param — an undefined one is a validation error, the same way an
 unrecognized top-level key in the reference validator is: a typo in a placeholder name should not
 silently pass the literal `{typo}` through to argv instead of a real value.
 
+## Display assets
+
+A schema 2 manifest declares the face-display assets the app plays. The host
+converts each file when the app is installed (a file it cannot convert fails
+the install) and writes the converted assets to the display before the app
+starts. SDK calls can use the asset name without embedding the installation's
+app ID; see [Display names](api-reference.md#display-names) for resolution and
+ownership. The [wire protocol](display-protocol.md) uses full IDs.
+
+```toml
+schema = 2
+
+[assets.welcome]
+file = "assets/welcome.json"      # Lottie, GIF, PNG, or JPEG
+description = "A welcoming smile for a visitor who just arrived."
+tags = ["greeting"]
+
+[assets.welcome.params.eye_color]
+description = "Eye colour as RGBA, 0-1 each."
+```
+
+| Key | Type | Required | Rule |
+|---|---|---|---|
+| `[assets.<name>]` | table | — | `<name>` matches `^[a-z0-9][a-z0-9._-]{0,39}$` and is not `include` |
+| `file` | string | yes | A path inside the app directory: relative, no `..`, not a symlink. Lottie (`.json`), GIF, PNG, or JPEG |
+| `description` | string | yes | 1-200 characters. Tells an agent when to use the asset |
+| `tags` | array of strings | no | Each matches `^[a-z0-9-]{1,32}$`; an app filters its vocabulary by tag. Omitted means `[]` |
+| `[assets.<name>.params.<sid>]` | table | no | One table per Lottie slot the app changes at run time. `<sid>` matches `^[a-z0-9_]{1,32}$` and must be a slot of that Lottie file; `description` (1-200 characters) is required. Only a Lottie file may have params. Slots of the file that are not declared here stay at their defaults and are not offered to an agent |
+| `[assets] include` | string | no | A TOML file in the app directory (relative, no `..`, not a symlink) whose only top-level key is `assets`, holding more `[assets.<name>]` tables in the same form. Its `file` paths are relative to the app directory, like the manifest's. It may not have an `include` of its own, and names must not repeat across the two files |
+
+A Lottie file chooses how it repeats with markers: one named `loop` makes it
+repeat from that frame after the first full pass, and one named `once` makes it
+play once and return to the idle screen. Without either it repeats whole. The
+exact rules are in [Display assets](https://github.com/Jizai-inc/palmimo-image/blob/main/doc/display-assets.md).
+
+The host checks that the standard assets plus this app's assets fit the
+display's storage and refuses the install otherwise. While the app runs, the
+host writes the resolved declarations — includes expanded, translations
+attached — to `/run/palmimo/apps/<app ID>/assets.json`, which the app can read
+and `palmimo_sdk` reads to build the app's vocabulary. Each asset's kind and
+slot dimensions come from the display itself (`ASSET INFO`), not from this file,
+so a standard asset the user replaced is described correctly:
+
+```json
+{
+  "schema": 1,
+  "assets": [
+    {
+      "id": "zip.my-app/welcome",
+      "description": "A welcoming smile for a visitor who just arrived.",
+      "tags": ["greeting"],
+      "params": {"eye_color": {"description": "Eye colour as RGBA, 0-1 each."}},
+      "translations": {"ja": {"description": "来場者を迎える笑顔", "params.eye_color": "目の色（RGBA、各 0〜1）"}}
+    }
+  ]
+}
+```
+
+The standard assets are described by a file of the same form, installed by the
+platform at `/usr/local/share/palmimo/display-assets/catalog.json`. An app can
+play standard assets and its own assets; `palmimo_sdk` offers no others.
+
 ## Validation rules
 
 The reference validator rejects a manifest if any of the following holds:
 
-- `schema` is not `1`
+- `schema` is not `1` or `2`, or `[assets]` appears with `schema = 1`
 - an unrecognized top-level key is present
 - `name` does not match its pattern
 - `thumbnail` or `tags` violates the rules above
@@ -253,22 +324,18 @@ The reference validator rejects a manifest if any of the following holds:
 - a `bool` param has no `flag`
 - a `bool` param's placeholder is mixed into a larger element instead of
   being the entire element
+- an `[assets.<name>]` table has an unrecognized key, a name outside its
+  pattern, a missing `file` or `description`, a `file` outside the app
+  directory or behind a symlink, or a tag outside its pattern
+- an `[assets.<name>.params.<sid>]` table has no `description`
+- `[assets] include` names a missing file, a file outside the app directory or
+  behind a symlink, a file with a top-level key other than `assets`, a file that
+  itself has an `include`, or a file that repeats a name
+- an `[assets.<name>.params.<sid>]` names a slot the Lottie file does not have,
+  or appears on an asset that is not a Lottie file
 
-## Official catalog
+## App manifests
 
-An examples release includes a generated catalog for hosts that list official
-apps. Each entry's `source` identifies the app's Git repository, `subdir`,
-manifest (when it is not `palmimo.toml`), and release tag. It also includes
-`commit`, the commit SHA the release tag pointed to when the catalog was
-generated. A host must confirm that the tag checkout resolves to that SHA
-before installing an official app; this rejects a tag that was moved after
-release.
-
-## Files in this repository
-
-| Path | Role |
-|---|---|
-| [examples/teleop/palmimo.toml](../../examples/teleop/palmimo.toml) | The example above |
-| [examples/agents/companion/palmimo.toml](../../examples/agents/companion/palmimo.toml) | Companion agent manifest |
-| [examples/agents/companion/palmimo.realtime.toml](../../examples/agents/companion/palmimo.realtime.toml) | Companion OpenAI Realtime voice runtime, a separate app in the same directory |
-| [examples/agents/wakeword/palmimo.toml](../../examples/agents/wakeword/palmimo.toml) | Wake-word agent manifest |
+Official app manifests live in [palmimo-apps](https://github.com/Jizai-inc/palmimo-apps).
+[palmimo-app-template](https://github.com/Jizai-inc/palmimo-app-template) contains a starter
+project. Published apps are listed on [apps.palmimo.dev](https://apps.palmimo.dev).

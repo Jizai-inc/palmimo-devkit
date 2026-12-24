@@ -82,9 +82,8 @@ def _workspace_member_dirs() -> list[Path]:
     is what uv itself does: these globs decide what resolves into
     the root ``uv.lock``, so deriving the scanned set from them keeps "locked"
     and "checked" the same set rather than two hand-maintained lists that can
-    drift apart. A glob match without a pyproject.toml is not a project
-    (``examples/*`` also matches the ``examples/agents`` grouping directory and
-    ``examples/README.md``), and ``exclude`` wins over ``members``.
+    drift apart. Each project has a pyproject.toml. The ``exclude`` globs
+    take precedence over ``members``.
     """
     workspace = _load(SOFTWARE_ROOT / "pyproject.toml").get("tool", {}).get("uv", {}).get("workspace", {})
     excluded = {path.resolve() for pattern in workspace.get("exclude", []) for path in SOFTWARE_ROOT.glob(pattern)}
@@ -97,31 +96,12 @@ def _workspace_member_dirs() -> list[Path]:
     return sorted(members)
 
 
-def _example_project_dirs() -> list[Path]:
-    """Standalone uv projects under examples/, each with its own uv.lock.
-
-    Not reachable via `[tool.uv.workspace]` members -- the workspace only
-    covers packages/* -- so identified the way test_layering_contracts.py
-    identifies them: a pyproject.toml directly inside a directory under
-    examples/, skipping venvs and caches. Each one resolves its own PyPI
-    dependencies independently of the root uv.lock, so the checks below scan
-    every such lockfile rather than only the root one.
-    """
-    examples_root = SOFTWARE_ROOT / "examples"
-    return sorted(
-        path.parent
-        for path in examples_root.rglob("pyproject.toml")
-        if not any(part.startswith(".") or part == "__pycache__" for part in path.relative_to(examples_root).parts)
-    )
-
-
-EXAMPLE_PROJECT_DIRS = _example_project_dirs()
 PYPROJECT_FILES = [
     SOFTWARE_ROOT / "pyproject.toml",
+    SOFTWARE_ROOT / "docs-site/pyproject.toml",
     *(d / "pyproject.toml" for d in _workspace_member_dirs()),
-    *(d / "pyproject.toml" for d in EXAMPLE_PROJECT_DIRS),
 ]
-LOCK_FILES = [SOFTWARE_ROOT / "uv.lock", *(d / "uv.lock" for d in EXAMPLE_PROJECT_DIRS)]
+LOCK_FILES = [SOFTWARE_ROOT / "uv.lock"]
 
 
 def _every_pyproject_file() -> list[Path]:
@@ -134,9 +114,7 @@ def _every_pyproject_file() -> list[Path]:
     Enumerated through git rather than by walking the working tree, matching
     the sibling contracts in this directory. Only what git carries can reach
     the published repository, and a git-ignored path holds local or runtime
-    state this tree's contracts do not govern -- ``.venv/`` and ``build/``, but
-    also ``examples/agents/openclaw/volumes/``, which OpenClaw fills with
-    third-party content at runtime. Walking the filesystem instead would hold
+    state such as ``.venv/`` and ``build/``. Walking the filesystem would hold
     those to this tree's rules and turn a developer's machine red for something
     the repository does not contain. ``--others`` keeps files that are
     untracked but not ignored, so a project added and not yet committed still
@@ -209,21 +187,6 @@ def test_every_uv_source_points_at_a_workspace_member() -> None:
         "every [tool.uv.sources] entry in this tree must resolve to a workspace "
         f"member ({{ workspace = true }}) — a git/url/path source would reach "
         f"outside this self-contained tree: {offenders}"
-    )
-
-
-def test_pyproject_files_include_nested_example_projects() -> None:
-    """The member globs must reach a project nested below a grouping directory.
-
-    ``examples/agents/wakeword`` sits two levels under ``examples/`` and is
-    matched by its own ``examples/agents/*`` glob rather than by ``examples/*``,
-    so dropping that glob would silently shrink what the contract reads.
-    """
-    wakeword_pyproject = SOFTWARE_ROOT / "examples" / "agents" / "wakeword" / "pyproject.toml"
-    assert wakeword_pyproject in PYPROJECT_FILES, (
-        "the [tool.uv.workspace] member globs must reach a project nested one "
-        "level below a grouping directory (examples/agents/wakeword/), not just "
-        f"direct children: {PYPROJECT_FILES}"
     )
 
 
@@ -321,7 +284,7 @@ def test_the_lockfile_resolves_no_lerobot_package() -> None:
     ]
 
     assert offenders == [], (
-        "No uv.lock in this tree (root, or any standalone example) may resolve a "
+        "The workspace uv.lock must not resolve a "
         "lerobot package — this is the only check that catches a transitive "
         f"reintroduction (lerobot pulled in by some other dependency) rather than a direct declaration: {offenders}"
     )

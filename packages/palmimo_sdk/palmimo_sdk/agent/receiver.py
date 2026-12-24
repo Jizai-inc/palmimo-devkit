@@ -17,6 +17,7 @@ against this Protocol instead of the concrete facade.
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from typing import Any, Protocol, runtime_checkable
 
 from palmimo_sdk.robot import NeckPitchDegrees, NeckPitchNormalized, NeckYawDegrees, NeckYawNormalized
@@ -39,13 +40,25 @@ class _SpeechHandleLike(Protocol):
 @runtime_checkable
 class _CameraLike(Protocol):
     """Structural surface of :class:`~palmimo_sdk.io.camera.HeadCamera` that :class:`~palmimo_sdk.agent.tools.CaptureTool`
-    (``read``) and a custom face-tracking ``Tool`` such as ``examples/agents/companion``'s (``latest``,
-    the background-drain reader) depend on.
+    (``read``) and custom tools that consume background frames (``latest``) depend on.
     """
 
     def read(self) -> tuple[bool, Any]: ...
 
     def latest(self, *, timeout: float = 2.0) -> Any | None: ...
+
+
+class _DisplayLike(Protocol):
+    """Catalog and playback surface used by the agent layer."""
+
+    @property
+    def is_connected(self) -> bool: ...
+
+    def catalog(self, *, tags: Iterable[str] = (), locale: str | None = None) -> list[dict[str, Any]]: ...
+
+    def play(self, id: str, hold_ms: int | None = None) -> str: ...
+
+    def param(self, sid: str, *values: float) -> str: ...
 
 
 @runtime_checkable
@@ -56,9 +69,9 @@ class PalmimoLike(Protocol):
     ``look``/``look_center``, ``set_expression``/``say``/``stop_speech``, the
     ``is_connected`` servo-bus state, the ``display``/``camera`` peripherals,
     ``cancel_checkpoint``/``raise_if_cancelled`` (a custom ``Tool.execute()``'s own cooperative
-    loop -- see e.g. ``examples/agents/companion``'s face-tracking tool), and
+    loop), and
     the cancel-scope arm/disarm pair :meth:`~palmimo_sdk.agent.toolset.AgentToolSet.call`
-    wraps every dispatch in. Precedent: :class:`palmimo_wakeword_agent.wiring._ServoDriverLike`.
+    wraps every dispatch in.
     """
 
     @property
@@ -69,7 +82,7 @@ class PalmimoLike(Protocol):
     # read from, never assigned, so a read-only property is enough.
     # ----------------------------------------------------------------
     @property
-    def display(self) -> object | None: ...
+    def display(self) -> _DisplayLike | None: ...
 
     @property
     def camera(self) -> _CameraLike | None: ...

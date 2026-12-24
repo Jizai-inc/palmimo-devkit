@@ -1,28 +1,12 @@
-"""All official descriptions have validated, complete Japanese translations."""
+"""Validation of app manifest translations."""
 
 import json
-import tomllib
 from pathlib import Path
 
 import pytest
 
-from tools.build_catalog import build_catalog, discover_manifests
 from tools.manifest import load_manifest
 from tools.manifest_translations import load_translations
-
-
-def test_official_japanese_translations_cover_every_description() -> None:
-    catalog = {entry["name"]: entry for entry in build_catalog("examples-v1", "a" * 40)["apps"]}
-    for path in discover_manifests():
-        raw = tomllib.loads(path.read_text())
-        manifest = load_manifest(path)
-        expected = (
-            {"description"}
-            | {f"env.{key}" for key in raw.get("env", {})}
-            | {f"params.{key}" for key, spec in raw.get("params", {}).items() if "description" in spec}
-        )
-        assert set(manifest.translations["ja"]) == expected
-        assert catalog[manifest.name]["translations"] == manifest.translations
 
 
 @pytest.mark.parametrize(

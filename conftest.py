@@ -1,12 +1,8 @@
 """Root pytest configuration.
 
-`tools/` (maintainer scripts, e.g. the app-manifest validator and the release
-catalog builder -- see tools/manifest.py) is a plain top-level directory, not
-a workspace member with its own `pyproject.toml`, so nothing installs it into
-the venv's `site-packages`. `uv run pytest` invokes the `pytest` console
-script directly, which does not put the current directory on `sys.path` the
-way `python -m pytest` or a plain interpreter session would -- so `import
-tools.manifest` from a test needs this repository root on the path explicitly.
+`tools/` holds maintainer scripts such as the app manifest validator. The
+directory sits outside the uv workspace membership. The pytest console script
+needs the repository root on `sys.path` to import `tools.manifest`.
 """
 
 import sys

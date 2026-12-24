@@ -36,8 +36,10 @@ logger = logging.getLogger(__name__)
 SUPPORTED_MOTOR_MODELS = ("xl330-m288", "xc330-m288")
 
 _TICKS_PER_REV = 4096
-# One Profile_Velocity register unit ≈ 0.229 rev/min on the servo's control table.
+# Profile_Velocity and Present_Velocity use 0.229 rev/min on the servo's control table.
 _DXL_VELOCITY_UNIT_RPM = 0.229
+# ROBOTIS XC330 e-Manual: 885 = 100% PWM (https://emanual.robotis.com/docs/en/dxl/x/xc330-m288/#pwm-limit36).
+_DXL_PWM_UNITS_PER_PERCENT = 885 / 100.0
 # Profile_Acceleration = velocity / this → ~constant ~0.5s decel ramp, so a glide
 # eases to a stop instead of snapping (rectangular profile, acceleration 0).
 _ACCEL_RAMP_DIVISOR = 8
@@ -45,11 +47,16 @@ _ACCEL_RAMP_DIVISOR = 8
 # neck soft-release (which lowers the gain in RAM) can't linger on a soft reconnect.
 _DEFAULT_POSITION_P_GAIN = 900
 
-# The health signals the safety layer watches, read as one span. Present_Current
-# through Present_Temperature is a contiguous range on the control table, so the
-# registers in between ride along at no extra cost. Present_Position sits inside
-# that range, so reading it adds no bus time.
-TELEMETRY_REGISTERS = ("Present_Current", "Present_Position", "Present_Input_Voltage", "Present_Temperature")
+# Present_PWM through Present_Temperature spans 23 bytes; velocity and position
+# ride inside it without widening the request.
+TELEMETRY_REGISTERS = (
+    "Present_PWM",
+    "Present_Current",
+    "Present_Velocity",
+    "Present_Position",
+    "Present_Input_Voltage",
+    "Present_Temperature",
+)
 # Present_Input_Voltage counts tenths of a volt.
 _VOLTAGE_UNITS_PER_VOLT = 10.0
 
@@ -545,6 +552,8 @@ class DynamixelDriver(ServoDriver):
             voltage={n: v["Present_Input_Voltage"] / _VOLTAGE_UNITS_PER_VOLT for n, v in sweep.values.items()},
             temperature={n: v["Present_Temperature"] for n, v in sweep.values.items()},
             position={n: v["Present_Position"] for n, v in sweep.values.items()},
+            velocity={n: v["Present_Velocity"] * _DXL_VELOCITY_UNIT_RPM * 360 / 60 for n, v in sweep.values.items()},
+            pwm={n: v["Present_PWM"] / _DXL_PWM_UNITS_PER_PERCENT for n, v in sweep.values.items()},
             silent=sweep.silent,
             unreached=sweep.unreached,
         )
