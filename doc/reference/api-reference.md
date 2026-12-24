@@ -855,7 +855,9 @@ mic = MicStream(device_name_hint="USB PnP", capture_rate=48000, processors=[])
 `capture_rate` must be a positive integer multiple of `sample_rate` (48000 or
 96000 for 16000; 44100 is not supported), otherwise the constructor raises
 `ValueError`. The rate is never probed: if the device rejects it, `open()`
-fails with an error naming the rate the device reports.
+fails with an error naming the rate the device reports. That rate is the
+device's default, not necessarily the only one it supports: a mic that reports
+44100 may still open at 48000.
 
 With `processors` in play, a dispatched chunk's length no longer matches
 `blocksize` — a processor (e.g. `EchoCanceller` / `Denoiser`, which buffer

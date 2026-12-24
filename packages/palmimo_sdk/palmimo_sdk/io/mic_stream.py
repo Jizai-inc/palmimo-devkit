@@ -68,6 +68,10 @@ _FIR_TAPS_PER_RATIO = 42
 _FIR_CUTOFF = 0.45
 _FIR_KAISER_BETA = 8.0
 
+#: Suggested when the reported rate is unusable: ALSA devices report 44100
+#: whenever they support it, even if they support this one too.
+_COMMON_CAPTURE_RATE = 48000
+
 #: PortAudio's ``paInvalidSampleRate``.
 _PA_INVALID_SAMPLE_RATE = -9997
 
@@ -548,7 +552,10 @@ class MicStream:
         if reported == self.capture_rate or reported <= 0:
             return message
         if reported % self.sample_rate != 0:
-            return f"{message} capture_rate must be an integer multiple of {self.sample_rate} Hz."
+            message = f"{message} capture_rate must be an integer multiple of {self.sample_rate} Hz"
+            if self.capture_rate == _COMMON_CAPTURE_RATE or _COMMON_CAPTURE_RATE % self.sample_rate != 0:
+                return f"{message}."
+            return f"{message}; the device may also support capture_rate={_COMMON_CAPTURE_RATE}."
         advice = f"{message} Pass capture_rate={reported} to capture at {reported} Hz"
         if reported == self.sample_rate:
             return f"{advice}."

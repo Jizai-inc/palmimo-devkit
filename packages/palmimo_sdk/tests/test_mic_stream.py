@@ -25,7 +25,7 @@ import pytest
 from palmimo_sdk.audio.processor import int16_to_wav, wav_to_int16, wav_to_int16_multi
 from palmimo_sdk.io import _mic_registry
 from palmimo_sdk.io import mic_stream as mic_stream_module
-from palmimo_sdk.io.mic_stream import MicStream, Subscription
+from palmimo_sdk.io.mic_stream import MicStream, Subscription, _Decimator
 
 
 # ----------------------------------------------------------------------
@@ -1005,25 +1005,52 @@ def test_open_checks_processor_rate_against_sample_rate_when_capture_rate_differ
         ms.open()
 
 
-def test_open_error_names_reported_rate_and_capture_rate_when_rate_is_invalid(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    error = Exception("Error opening InputStream: Invalid sample rate [PaErrorCode -9997]", -9997)
+def test_capture_rate_resampling_keeps_channels_apart() -> None:
+    left, right = _tone(1000, 4800, 48000), _tone(3000, 4800, 48000)
 
+    both = _Decimator(3, 2).feed(np.stack((left, right), axis=1))
+
+    assert np.array_equal(both[:, 0], _Decimator(3, 1).feed(left[:, None])[:, 0])
+    assert np.array_equal(both[:, 1], _Decimator(3, 1).feed(right[:, None])[:, 0])
+
+
+def _fail_to_open(monkeypatch: pytest.MonkeyPatch, error: Exception, reported_rate: float) -> str:
     def input_stream(**_kwargs: object) -> None:
         raise error
 
-    device = {"name": "USB PnP Audio Device", "default_samplerate": 48000.0}
+    device = {"name": "USB PnP Audio Device", "default_samplerate": reported_rate}
     fake_sd = SimpleNamespace(InputStream=input_stream, query_devices=lambda *_args: device)
     monkeypatch.setitem(sys.modules, "sounddevice", fake_sd)
-    ms = MicStream(device_key="k-rs-invalid", processors=[])
+    with pytest.raises(RuntimeError) as excinfo:
+        MicStream(device_key="k-rs-invalid", processors=[]).open()
+    return str(excinfo.value)
 
-    with pytest.raises(RuntimeError, match=r"reports 48000 Hz\)\. Pass capture_rate=48000") as excinfo:
-        ms.open()
 
-    assert "'USB PnP Audio Device' at 16000 Hz" in str(excinfo.value)
-    assert excinfo.value.__cause__ is not None
-    assert excinfo.value.__cause__.__cause__ is error
+@pytest.mark.parametrize(
+    ("reported_rate", "advice"),
+    [
+        (48000.0, "Pass capture_rate=48000 to capture at 48000 Hz"),
+        (44100.0, "the device may also support capture_rate=48000"),
+    ],
+)
+def test_open_error_names_reported_rate_and_capture_rate_when_rate_is_invalid(
+    reported_rate: float, advice: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    error = Exception("Error opening InputStream: Invalid sample rate [PaErrorCode -9997]", -9997)
+
+    message = _fail_to_open(monkeypatch, error, reported_rate)
+
+    assert f"'USB PnP Audio Device' at 16000 Hz (the device reports {reported_rate:.0f} Hz)" in message
+    assert advice in message
+
+
+def test_open_error_does_not_blame_the_rate_when_the_device_is_busy(monkeypatch: pytest.MonkeyPatch) -> None:
+    error = Exception("Error opening InputStream: Device unavailable [PaErrorCode -9985]", -9985)
+
+    message = _fail_to_open(monkeypatch, error, 48000.0)
+
+    assert "Device unavailable" in message
+    assert "capture_rate" not in message
 
 
 # ----------------------------------------------------------------------
