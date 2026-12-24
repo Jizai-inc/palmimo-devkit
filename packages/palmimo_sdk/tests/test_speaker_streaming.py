@@ -357,6 +357,23 @@ def test_player_that_dies_while_the_voice_stalls_is_reported_at_once() -> None:
         release.set()
 
 
+def test_each_route_is_logged_once_when_languages_differ(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    caplog.set_level(logging.INFO, logger=speaker_module.__name__)
+    engine = _Engine(_FileVoice())
+    voices: dict[str, TtsVoice] = {"en": _StreamingVoice(lambda text: iter([b"\x00\x00"])), "ja": _FileVoice()}
+    monkeypatch.setattr(engine, "load_voice", voices.__getitem__)
+    speaker = Speaker(SpeakerConfig(say_timeout_s=5.0), engine=engine, player=_FakePlayer())
+
+    for lang in ("en", "ja", "en", "ja"):
+        handle = speaker.say("hi", lang=lang)
+        handle.join(timeout=2)
+        assert handle.error is None
+
+    assert sum("fake speech is" in record.message for record in caplog.records) == 2
+
+
 def test_default_player_feeds_a_real_process_through_stdin(monkeypatch: pytest.MonkeyPatch, tmp_path: Any) -> None:
     out = tmp_path / "played.pcm"
     code = f"import sys; open({str(out)!r}, 'wb').write(sys.stdin.buffer.read())"

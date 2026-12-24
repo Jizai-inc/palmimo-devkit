@@ -463,8 +463,8 @@ class Speaker:
         # before a stop() (and already popped off the queue, so stop()'s own
         # drain can't see it) apart from one enqueued after.
         self._stop_count = 0
-        # The last playback route logged, so each one is logged once, not per utterance.
-        self._logged_route: str | None = None
+        # The playback routes already logged, so each one is logged once, not per utterance.
+        self._logged_routes: set[str] = set()
 
     @property
     def is_open(self) -> bool:
@@ -763,8 +763,8 @@ class Speaker:
         return _PlaybackResult(returncode=proc.returncode, stderr=stderr or b"")
 
     def _log_route(self, route: str) -> None:
-        if route != self._logged_route:
-            self._logged_route = route
+        if route not in self._logged_routes:
+            self._logged_routes.add(route)
             logger.info("%s speech %s", self._engine.name, route)
 
     def _evict_voice(self, lang: str) -> None:
