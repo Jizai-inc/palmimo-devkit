@@ -44,6 +44,9 @@ for a complete, self-contained clip (e.g. :class:`Microphone`'s recordings).
 :class:`TtsVoice` is the per-utterance handle an engine's ``load_voice``
 returns.
 
+:func:`find_mixer` sets and reads the hardware volume of the card a speaker or
+microphone hint names; :class:`MixerError` is raised when it has none.
+
 :func:`find_servo_port` auto-detects the servo bus's serial port (its
 USB-to-servo bridge) without hard-coding platform-specific paths;
 :class:`PortDetectionError` is raised when detection fails.
@@ -60,6 +63,7 @@ from .io import (
     SAFE_MAX_TICK,
     SAFE_MIN_TICK,
     SUPPORTED_MOTOR_MODELS,
+    AlsaMixer,
     DynamixelConnectTimeoutError,
     DynamixelDriver,
     FaceDisplay,
@@ -72,6 +76,7 @@ from .io import (
     Microphone,
     MicrophoneConfig,
     MicStream,
+    MixerError,
     OpenAiEngine,
     PiperEngine,
     PortDetectionError,
@@ -85,9 +90,11 @@ from .io import (
     TtsEngine,
     TtsVoice,
     find_face_port,
+    find_mixer,
     find_servo_port,
     palmimo_motor_ids,
     resolve_alsa_device,
+    supports_volume,
 )
 from .keyframes import MAX_JOINT_SPEED_DEG_S, Keyframe, load_keyframes, save_keyframes
 from .name_match import PALMIMO_NAMES, NameMatch, NameMatcher, name_skeleton
@@ -124,6 +131,7 @@ __all__ = [
     "SAFE_MAX_TICK",
     "SAFE_MIN_TICK",
     "SUPPORTED_MOTOR_MODELS",
+    "AlsaMixer",
     "AudioProcessor",
     "ClipDenoiser",
     "CodeVersion",
@@ -142,6 +150,7 @@ __all__ = [
     "MicStream",
     "Microphone",
     "MicrophoneConfig",
+    "MixerError",
     "Motion",
     "MotionCancelled",
     "MotionEngine",
@@ -174,6 +183,7 @@ __all__ = [
     "default_incident_dir",
     "describe_hardware_error",
     "find_face_port",
+    "find_mixer",
     "find_servo_port",
     "kinematics",
     "load_keyframes",
@@ -182,4 +192,5 @@ __all__ = [
     "resolve_alsa_device",
     "save_keyframes",
     "shutdown",
+    "supports_volume",
 ]

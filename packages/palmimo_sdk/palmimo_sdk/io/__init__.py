@@ -44,9 +44,13 @@ hardware-free to import.
 :class:`~palmimo_sdk.io.display.FaceDisplay` is the host-side client for the
 face display over USB-CDC; like the driver it imports ``pyserial`` lazily, so
 this package stays hardware-free to import.
+
+:func:`~palmimo_sdk.io.alsa_mixer.find_mixer` sets and reads the hardware volume
+of the card a speaker or microphone hint names.
 """
 
 from .alsa_devices import resolve_alsa_device
+from .alsa_mixer import AlsaMixer, MixerError, find_mixer, supports_volume
 from .base import SAFE_MAX_TICK, SAFE_MIN_TICK, HardwareErrorRead, ServoDriver, ServoPositions, ServoTelemetry
 from .camera import HeadCamera, HeadCameraConfig
 from .display import (
@@ -74,6 +78,7 @@ __all__ = [
     "SAFE_MAX_TICK",
     "SAFE_MIN_TICK",
     "SUPPORTED_MOTOR_MODELS",
+    "AlsaMixer",
     "DynamixelConnectTimeoutError",
     "DynamixelDriver",
     "FaceDisplay",
@@ -86,6 +91,7 @@ __all__ = [
     "MicStream",
     "Microphone",
     "MicrophoneConfig",
+    "MixerError",
     "OpenAiEngine",
     "PiperEngine",
     "PortDetectionError",
@@ -99,7 +105,9 @@ __all__ = [
     "TtsEngine",
     "TtsVoice",
     "find_face_port",
+    "find_mixer",
     "find_servo_port",
     "palmimo_motor_ids",
     "resolve_alsa_device",
+    "supports_volume",
 ]

@@ -880,6 +880,42 @@ device-identity resolution: ALSA device strings and sounddevice device
 names/indices can't be machine-matched against each other, so two different
 keys are always treated as different mics even if they're the same hardware.
 
+## Hardware Volume
+
+`find_mixer` sets and reads the volume of the audio card itself, addressed by
+the same name hint as `Speaker` and `Microphone`. Use it when a USB device
+powers up too quiet: the `volume` option of a TTS engine scales samples in
+software and cannot recover a card that is turned down.
+
+```python
+from palmimo_sdk import MixerError, find_mixer
+
+try:
+    find_mixer("USB Composite", kind="playback").set_percent(80)
+    level = find_mixer("USB PnP", kind="capture").get_percent()
+except MixerError as exc:
+    print(f"carrying on at the current level: {exc}")
+```
+
+| API | Contract |
+|---|---|
+| `find_mixer(hint, *, kind) -> AlsaMixer` | Finds the card and its volume controls without changing them. `kind` is `"playback"` or `"capture"`. The card is looked up by name on every call, so call it again after a replug. |
+| `mixer.set_percent(percent)` | Sets every control in `mixer.controls` to a percentage (0 to 100) of its raw range, `amixer`'s default scale. Does not unmute a muted control. Raises `ValueError` outside 0 to 100. |
+| `mixer.get_percent() -> int` | The level the card reports now; the lowest one when controls or channels differ. The card rounds to its own steps, so it can differ slightly from the value set. |
+| `mixer.card` / `mixer.kind` / `mixer.controls` | The ALSA card id, the direction, and the controls `set_percent` sets. |
+| `supports_volume(hint, *, kind) -> bool` | Whether `find_mixer` succeeds. |
+| `MixerError` | A `RuntimeError`: no hint, no matching card, no volume control in that direction, `amixer` missing, failing or timing out, or a platform other than Linux. A card without a hardware volume is normal, so expect this error. |
+
+Controls are chosen by the capabilities the card reports, not by product or
+control name. For playback, a control that can also capture is skipped: on USB
+devices it is usually the path that plays the microphone through the speaker,
+and raising it can cause howling.
+
+The SDK never changes a level unless you call `set_percent`; opening a
+`Speaker`, `Microphone` or `MicStream` leaves it alone. Saving a level and
+applying it again at startup is up to the app. `amixer` comes from the
+`alsa-utils` package.
+
 ## palmimo_sdk.audio
 
 `palmimo_sdk.audio` is the pure sample-processing layer next to `io`: `io`

@@ -30,6 +30,7 @@ command with no ``-D``.
 from __future__ import annotations
 
 import logging
+import os
 import re
 import subprocess
 from collections.abc import Callable
@@ -45,15 +46,58 @@ _LIST_TIMEOUT_S = 5.0
 Runner = Callable[..., "subprocess.CompletedProcess[str]"]
 
 
-def _run(argv: list[str]) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(argv, capture_output=True, text=True, timeout=_LIST_TIMEOUT_S, check=False)
+class CardLookupError(RuntimeError):
+    """No card could be named for a hint; the message says why."""
+
+
+def run_alsa_tool(argv: list[str]) -> subprocess.CompletedProcess[str]:
+    """Run an ALSA command-line tool and capture its output for parsing.
+
+    ``LC_ALL=C`` because ``aplay -l`` / ``arecord -l`` translate their listing.
+    Undecodable bytes are replaced because a card's name comes from the device
+    and is not always valid UTF-8.
+    """
+    return subprocess.run(
+        argv,
+        capture_output=True,
+        encoding="utf-8",
+        errors="replace",
+        env={**os.environ, "LC_ALL": "C"},
+        timeout=_LIST_TIMEOUT_S,
+        check=False,
+    )
+
+
+def find_card(hint: str, *, kind: Literal["playback", "capture"], run: Runner = run_alsa_tool) -> tuple[str, str]:
+    """Return ``(card id, device number)`` of the first card matching *hint*.
+
+    Raises:
+        CardLookupError: The listing could not be read, or no card matches.
+    """
+    argv = ["aplay", "-l"] if kind == "playback" else ["arecord", "-l"]
+    try:
+        result = run(argv)
+    except FileNotFoundError as exc:
+        raise CardLookupError(f"{argv[0]} not found") from exc
+    except Exception as exc:  # timeout, OSError
+        raise CardLookupError(f"{argv[0]} failed ({exc})") from exc
+    if result.returncode != 0:
+        raise CardLookupError(f"{argv[0]} exited {result.returncode}")
+    hint_low = hint.lower()
+    for line in (result.stdout or "").splitlines():
+        match = _CARD_LINE.match(line.strip())
+        if match is None:
+            continue
+        if hint_low in match.group("id").lower() or hint_low in match.group("name").lower():
+            return match.group("id"), match.group("device")
+    raise CardLookupError(f"no {kind} device matches hint {hint!r}")
 
 
 def resolve_alsa_device(
     hint: str | None,
     *,
     kind: Literal["playback", "capture"],
-    run: Runner = _run,
+    run: Runner = run_alsa_tool,
     log: logging.Logger | None = None,
 ) -> str | None:
     """Return the ALSA device string for the card matching *hint*.
@@ -78,28 +122,11 @@ def resolve_alsa_device(
     logger = log if log is not None else logging.getLogger(__name__)
     if not hint:
         return None
-    argv = ["aplay", "-l"] if kind == "playback" else ["arecord", "-l"]
     try:
-        result = run(argv)
-    except FileNotFoundError:
-        logger.warning("%s not found; using the ALSA default %s device", argv[0], kind)
+        card_id, device_number = find_card(hint, kind=kind, run=run)
+    except CardLookupError as exc:  # a listing we cannot read is not fatal
+        logger.warning("%s; using the ALSA default %s device", exc, kind)
         return None
-    except Exception as exc:  # timeout, OSError -- a listing we cannot read is not fatal
-        logger.warning("%s failed (%s); using the ALSA default %s device", argv[0], exc, kind)
-        return None
-    if result.returncode != 0:
-        logger.warning("%s exited %d; using the ALSA default %s device", argv[0], result.returncode, kind)
-        return None
-    hint_low = hint.lower()
-    for line in (result.stdout or "").splitlines():
-        match = _CARD_LINE.match(line.strip())
-        if match is None:
-            continue
-        card_id = match.group("id")
-        if hint_low not in card_id.lower() and hint_low not in match.group("name").lower():
-            continue
-        device = f"plughw:CARD={card_id},DEV={match.group('device')}"
-        logger.info("Selected %s device %s for hint %r", kind, device, hint)
-        return device
-    logger.warning("No %s device matches hint %r; using the ALSA default", kind, hint)
-    return None
+    device = f"plughw:CARD={card_id},DEV={device_number}"
+    logger.info("Selected %s device %s for hint %r", kind, device, hint)
+    return device

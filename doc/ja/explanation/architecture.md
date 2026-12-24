@@ -83,6 +83,8 @@ packages/
       io/microphone.py                  # Microphone — USB mic capture (arecord/rec → WAV bytes)
       io/mic_stream.py                  # MicStream — shared streaming mic capture (background thread, fan-out to subscribers)
       io/_mic_registry.py               # Process-local device_key registry coordinating Microphone <-> MicStream ownership
+      io/alsa_devices.py                # resolve_alsa_device — ALSA card lookup by device-name hint
+      io/alsa_mixer.py                  # find_mixer — hardware volume of the card a hint names (amixer)
       io/speaker.py                     # Speaker — non-blocking TTS orchestration (queue/worker/barge-in), delegates synthesis to a TtsEngine
       io/tts/base.py                    # TtsEngine ABC / TtsVoice protocol — the synthesis-engine boundary
       io/tts/piper.py                   # PiperEngine — the default TtsEngine, over piper-plus (MIT)

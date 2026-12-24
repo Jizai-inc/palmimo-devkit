@@ -175,7 +175,7 @@ SYMBOL_EXTRAS: dict[str, frozenset[str]] = {
     "palmimo_sdk:kinematics": _NO_EXTRA,
     "palmimo_sdk:shutdown": _NO_EXTRA,
     # -- Name matching and ALSA card resolution: stdlib only (difflib,
-    # unicodedata, and a subprocess call to aplay/arecord). Both sit beside
+    # unicodedata, and a subprocess call to aplay/arecord/amixer). Both sit beside
     # a feature that does have an extra -- the wake word is heard through
     # [voice], the resolved card is opened by [voice] or [speech] -- but
     # neither reaches a package of its own, so neither requires one. Same
@@ -185,6 +185,10 @@ SYMBOL_EXTRAS: dict[str, frozenset[str]] = {
     "palmimo_sdk:PALMIMO_NAMES": _NO_EXTRA,
     "palmimo_sdk:name_skeleton": _NO_EXTRA,
     "palmimo_sdk:resolve_alsa_device": _NO_EXTRA,
+    "palmimo_sdk:AlsaMixer": _NO_EXTRA,
+    "palmimo_sdk:MixerError": _NO_EXTRA,
+    "palmimo_sdk:find_mixer": _NO_EXTRA,
+    "palmimo_sdk:supports_volume": _NO_EXTRA,
 }
 
 
