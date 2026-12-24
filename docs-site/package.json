@@ -22,6 +22,6 @@
     "@astrojs/starlight": "^0.43.3",
     "astro": "^7.5.2",
     "pyodide": "^314.0.8",
-    "three": "^0.187.0"
+    "three": "^0.188.0"
   }
 }
