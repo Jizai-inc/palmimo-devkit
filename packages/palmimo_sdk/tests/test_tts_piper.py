@@ -9,6 +9,8 @@ loading remains intercepted. First-run downloads are driven through a fake
 and the resulting on-disk layout are real while the network is not.
 """
 
+import os
+import stat
 from pathlib import Path
 from typing import Any
 from zipfile import ZipFile
@@ -365,6 +367,52 @@ def test_preflight_reports_an_incomplete_unpacked_nltk_directory_without_downloa
         PiperEngine(model_en="en_X", data_dir=str(tmp_path)).preflight("en")
 
     assert downloads.calls == []
+
+
+def _group_writable_nltk_cache(cache_home: Path, downloads: _FakeDownloads) -> Path:
+    """Fill the SDK's NLTK cache with every archive, its directories left group-writable
+    the way a umask of 002 creates them, and return the cache directory."""
+    nltk_data = cache_home / "palmimo" / "models" / "nltk_data"
+    for archive in ("taggers/averaged_perceptron_tagger", "taggers/averaged_perceptron_tagger_eng", "corpora/cmudict"):
+        downloads("", nltk_data / f"{archive}.zip")
+    downloads.calls.clear()
+    for directory in (nltk_data, nltk_data / "taggers", nltk_data / "corpora"):
+        directory.chmod(0o775)
+    return nltk_data
+
+
+@pytest.mark.skipif(os.name != "posix", reason="NLTK refuses group-writable data only on POSIX")
+def test_preflight_downloads_again_an_nltk_cache_another_account_can_write(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, downloads: _FakeDownloads, isolated_nltk_paths: None
+) -> None:
+    import nltk
+
+    cache_home = tmp_path / "cache"
+    monkeypatch.setenv("XDG_CACHE_HOME", str(cache_home))
+    nltk_data = _group_writable_nltk_cache(cache_home, downloads)
+    _touch_multilingual_voice(tmp_path / "en_X", "en_X")
+
+    PiperEngine(model_en="en_X", data_dir=str(tmp_path)).preflight("en")
+
+    assert len(downloads.calls) == len(NLTK_RESOURCE_FILES)
+    assert stat.S_IMODE(nltk_data.stat().st_mode) & (stat.S_IWGRP | stat.S_IWOTH) == 0
+    assert nltk.data.find("taggers/averaged_perceptron_tagger/")
+
+
+@pytest.mark.skipif(os.name != "posix", reason="NLTK refuses group-writable data only on POSIX")
+def test_preflight_with_fetch_false_refuses_an_nltk_cache_another_account_can_write(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, downloads: _FakeDownloads, isolated_nltk_paths: None
+) -> None:
+    cache_home = tmp_path / "cache"
+    monkeypatch.setenv("XDG_CACHE_HOME", str(cache_home))
+    nltk_data = _group_writable_nltk_cache(cache_home, downloads)
+    _touch_multilingual_voice(tmp_path / "en_X", "en_X")
+
+    with pytest.raises(RuntimeError, match="writable or owned by another account"):
+        PiperEngine(model_en="en_X", data_dir=str(tmp_path)).preflight("en", fetch=False)
+
+    assert downloads.calls == []
+    assert (nltk_data / "corpora" / "cmudict.zip").is_file()
 
 
 def test_preflight_downloads_the_voice_when_it_is_missing(tmp_path: Path, downloads: _FakeDownloads) -> None:

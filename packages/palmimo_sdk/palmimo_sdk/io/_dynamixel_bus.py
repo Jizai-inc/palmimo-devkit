@@ -49,7 +49,9 @@ CONTROL_TABLE: dict[str, tuple[int, int]] = {
     "Profile_Acceleration": (108, 4),
     "Profile_Velocity": (112, 4),
     "Goal_Position": (116, 4),
+    "Present_PWM": (124, 2),
     "Present_Current": (126, 2),
+    "Present_Velocity": (128, 4),
     "Present_Position": (132, 4),
     "Present_Input_Voltage": (144, 2),
     "Present_Temperature": (146, 1),
@@ -57,7 +59,9 @@ CONTROL_TABLE: dict[str, tuple[int, int]] = {
 
 # Registers whose value is two's-complement signed over its byte width (subset of
 # the servo's encodings table for the registers we use).
-SIGNED_REGISTERS = frozenset({"Goal_Position", "Present_Position", "Present_Current"})
+SIGNED_REGISTERS = frozenset(
+    {"Goal_Position", "Present_Position", "Present_Current", "Present_Velocity", "Present_PWM"}
+)
 
 # Model number reported by ping(), per supported model key.
 MODEL_NUMBERS: dict[str, int] = {"xl330-m288": 1200, "xc330-m288": 1240}

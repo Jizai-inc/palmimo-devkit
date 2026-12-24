@@ -10,12 +10,11 @@ for a local MCP client such as Claude Code) or streamable HTTP (for a client
 running on a different machine than the robot).
 
 Every peripheral is probed the same way :func:`_build_servo_driver` probes
-the servo bus (mirroring
-``palmimo_wakeword_agent.wiring._build_servo_driver``): construct, then try to
+the servo bus. Each probe constructs the peripheral and then tries to
 connect/open it right away, catching failure (missing optional dependency,
 no hardware attached, wrong port, ...) and warning instead of raising, so the
 server still starts compute-only / voice-less / camera-less rather than
-refusing to run at all. Reservation errors instead abort startup and identify
+refusing to run at all. Reservation and incompatible-display-firmware errors instead abort startup and identify
 the holder or storage problem. Warnings go to **stderr** -- stdio transport reserves
 stdout for the MCP protocol stream itself, so anything printed to stdout
 there would corrupt it. Each ``--no-*`` flag skips probing (and therefore
@@ -74,10 +73,19 @@ from mcp.server.transport_security import TransportSecuritySettings
 from starlette.applications import Starlette
 from starlette.responses import PlainTextResponse
 
-from palmimo_sdk import FaceDisplay, HeadCamera, Palmimo, PortDetectionError, Speaker, SpeakerConfig
+from palmimo_sdk import (
+    FaceDisplay,
+    FaceDisplayError,
+    FaceDisplayFirmwareError,
+    HeadCamera,
+    Palmimo,
+    PortDetectionError,
+    Speaker,
+    SpeakerConfig,
+)
 from palmimo_sdk._signals import signals_ignored
 from palmimo_sdk.agent import AgentToolSet
-from palmimo_sdk.agent.toolset import TOOL_MODELS
+from palmimo_sdk.agent.toolset import OPT_IN_TOOL_MODELS, TOOL_MODELS
 from palmimo_sdk.reservation import ReservationError
 
 from .server import TOOL_CALL_LOG_DETAILS, build_mcp_server
@@ -182,7 +190,7 @@ def _build_arg_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--no-display",
         action="store_true",
-        help="Do not attach the face display -- set_face/show_emoji report no display attached.",
+        help="Do not attach the face display -- display actions and face arguments are omitted.",
     )
     parser.add_argument(
         "--no-speaker",
@@ -234,7 +242,7 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 
 
 def _validate_tool_names(parser: argparse.ArgumentParser, flag: str, names: list[str] | None) -> None:
-    """Fail fast via ``parser.error()`` when *names* contains a name not in :data:`TOOL_MODELS`.
+    """Fail fast via ``parser.error()`` for a name in neither :data:`TOOL_MODELS` nor :data:`OPT_IN_TOOL_MODELS`.
 
     Mirrors :class:`~palmimo_sdk.agent.toolset.AgentToolSet`'s own
     include=/exclude= validation message shape, but runs before any
@@ -245,7 +253,7 @@ def _validate_tool_names(parser: argparse.ArgumentParser, flag: str, names: list
     """
     if names is None:
         return
-    unknown = set(names) - TOOL_MODELS.keys()
+    unknown = set(names) - (TOOL_MODELS.keys() | OPT_IN_TOOL_MODELS.keys())
     if unknown:
         parser.error(f"Unknown tool name(s) in {flag}: {sorted(unknown)}. Available: {sorted(TOOL_MODELS)}")
 
@@ -356,7 +364,6 @@ def _close_interrupted_probe(close: Callable[[], None], label: str) -> None:
 def _build_servo_driver(servo_port: str | None) -> ServoDriver | None:
     """Build and probe-connect the servo driver, degrading to compute-only on failure.
 
-    Same pattern as ``palmimo_wakeword_agent.wiring._build_servo_driver``:
     :class:`~palmimo_sdk.io.dynamixel.DynamixelDriver` never touches hardware
     in ``__init__``, so the only way to probe it is to call :meth:`connect`
     right away and see whether it raises.
@@ -381,11 +388,11 @@ def _build_servo_driver(servo_port: str | None) -> ServoDriver | None:
 
 
 def _build_display() -> FaceDisplay | None:
-    """Build and probe-connect the face display, degrading to ``None`` on failure."""
+    """Probe the display; missing hardware degrades, incompatible firmware aborts."""
     display = FaceDisplay()
     try:
         display.connect()
-    except ReservationError:
+    except (ReservationError, FaceDisplayFirmwareError):
         raise
     except Exception as exc:  # no display attached, missing `face` extra (pyserial), etc.
         print(f"face display not available -- expressions disabled ({exc})", file=sys.stderr)
@@ -736,7 +743,7 @@ def _build_http_app(server: Server[Any], host: str = "127.0.0.1", token: str | N
       rather than left silently off, and is replaced with a narrower,
       purpose-fit guard: :class:`_RejectBrowserOriginASGIApp` rejects any
       request carrying an ``Origin`` header at all. A non-browser MCP client
-      (curl, the reference ``mcp`` client, this SDK's own examples) never
+      (curl or the reference ``mcp`` client) never
       sends one; only a browser's ``fetch``/``XHR`` does -- which is exactly
       the DNS-rebinding attack vector this exists to stop, without needing to
       guess what Host header a legitimate client will present.
@@ -811,14 +818,23 @@ def main(argv: list[str] | None = None) -> None:
             camera = None if args.no_camera else _build_camera()
 
             robot = Palmimo(driver=driver, display=display, speaker=speaker, camera=camera)
-            toolset = AgentToolSet(robot, include=include, exclude=exclude)
-            server = build_mcp_server(toolset, log_tool_calls=args.log_tool_calls)
-
             # robot.connect() raises if nothing is attached at all (a fully
             # compute-only run, e.g. every peripheral --no-*'d or unreachable)
             # -- so only connect when there is something to connect.
             if robot.has_connectable_resource:
                 robot.connect()
+            try:
+                toolset = AgentToolSet(robot, include=include, exclude=exclude)
+            except FaceDisplayFirmwareError:
+                raise
+            except FaceDisplayError as exc:
+                print(
+                    f"WARNING: display catalog unavailable; continuing without display assets: {exc}", file=sys.stderr
+                )
+                if display is not None:
+                    display.disconnect()
+                toolset = AgentToolSet(robot, include=include, exclude=exclude)
+            server = build_mcp_server(toolset, log_tool_calls=args.log_tool_calls)
             if args.transport == "stdio":
                 anyio.run(_serve_stdio, server)
             else:
@@ -836,7 +852,7 @@ def main(argv: list[str] | None = None) -> None:
                     port=args.port,
                     log_level="warning",
                 )
-        except ReservationError as exc:
+        except (ReservationError, FaceDisplayFirmwareError) as exc:
             print(f"Error: {exc}", file=sys.stderr)
             raise SystemExit(1) from None
         finally:

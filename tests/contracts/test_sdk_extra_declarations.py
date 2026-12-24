@@ -55,6 +55,7 @@ MODULE_EXTRAS: dict[str, frozenset[str]] = {
     # pydantic-validated Tool / ToolResult / AgentToolSet. The only part of the
     # SDK that imports pydantic at module level.
     "palmimo_sdk.agent": frozenset({"agent"}),
+    "palmimo_sdk.agent.display": frozenset({"agent"}),
     "palmimo_sdk.agent.receiver": frozenset({"agent"}),
     "palmimo_sdk.agent.tools": frozenset({"agent"}),
     "palmimo_sdk.agent.toolset": frozenset({"agent"}),
@@ -111,6 +112,7 @@ SYMBOL_EXTRAS: dict[str, frozenset[str]] = {
     "palmimo_sdk:FaceDisplay": frozenset({"face"}),
     "palmimo_sdk:FaceDisplayConnectTimeoutError": frozenset({"face"}),
     "palmimo_sdk:FaceDisplayError": frozenset({"face"}),
+    "palmimo_sdk:FaceDisplayFirmwareError": frozenset({"face"}),
     "palmimo_sdk:find_face_port": frozenset({"face"}),
     # -- [vision]: the head camera, over cv2.
     "palmimo_sdk:HeadCamera": frozenset({"vision"}),
@@ -217,9 +219,8 @@ def _walk_tree() -> tuple[list[Path], list[Path]]:
 def _owning_project(source: Path, roots: list[Path]) -> Path:
     """The deepest project root containing *source*.
 
-    Nearest ancestor, not first match: `examples/agents/wakeword/` sits inside
-    the workspace root, and the LeRobot members inside their own workspace, so
-    only the innermost pyproject.toml describes what a file may import.
+    LeRobot members sit inside their own workspace, so the innermost
+    pyproject.toml describes what each file may import.
     """
     return max((root for root in roots if root in source.parents), key=lambda root: len(root.parts))
 
@@ -381,8 +382,7 @@ def test_every_project_declares_the_sdk_extras_it_imports() -> None:
 
     Covers every project in the tree except palmimo-sdk itself, which defines
     the extras rather than consuming them. Each `.py` file is attributed to
-    the nearest enclosing project, so an example's imports are judged against
-    the example's own manifest, not the workspace root's.
+    the nearest enclosing project's manifest.
     """
     sources, roots = _walk_tree()
     imports_by_project: dict[Path, dict[tuple[str, str | None], Path]] = {root: {} for root in roots}

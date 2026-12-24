@@ -41,7 +41,7 @@
 - **ニュートラルの契約**: すべてのモーションはニュートラル姿勢で始まり、終わります。 `neck_pitch1` 以外のすべての関節はサーボの生のニュートラル値（2048）です。この関節はエンジンの静止姿勢用トリムを適用した中心に落ち着きます（[api-reference.md](../reference/api-reference.md) の `neck_rest_pitch_deg` の調整を参照）。`neck_pitch2` には独自のトリムがなく、生のニュートラル値に落ち着きます
 - **フレーム単位**: step() は毎回、サーボ位置の 1 フレームを生成します
 - **決定的**: 同じモーション + 同じ位相 = 同じ出力です（ハードウェアなしでテストできます）
-- **軽量なコア**: SDK の基本依存関係は `pyserial` だけです。それより重いインポートはすべて extra の内側に置くため、`import palmimo_sdk` に必要なのは `pyserial` だけです。 TTS 合成は差し替え可能で（`TtsEngine`、既定は `piper-plus` を使う `PiperEngine`）、`speech` extra の内側にある `palmimo_sdk.io.tts` に置きます。`palmimo_sdk.io.speaker.Speaker` 自体はエンジンに依存せず、キュー管理と再生だけを担当します。共有マイク取り込み、GTCRN ノイズ除去、DTLN-AEC エコーキャンセル（`palmimo_sdk.audio`）は `voice` extra の内側に置きます。その先の音声コマンド処理（VAD / KWS / ASR）は、これらの上に構築する呼び出し側の責任です。具体例は `examples/agents/wakeword` アプリを参照してください
+- **軽量なコア**: SDK の基本依存関係は `pyserial` だけです。それより重いインポートはすべて extra の内側に置くため、`import palmimo_sdk` に必要なのは `pyserial` だけです。 TTS 合成は差し替え可能で（`TtsEngine`、既定は `piper-plus` を使う `PiperEngine`）、`speech` extra の内側にある `palmimo_sdk.io.tts` に置きます。`palmimo_sdk.io.speaker.Speaker` 自体はエンジンに依存せず、キュー管理と再生だけを担当します。共有マイク取り込み、GTCRN ノイズ除去、DTLN-AEC エコーキャンセル（`palmimo_sdk.audio`）は `voice` extra の内側に置きます。その先の音声コマンド処理（VAD / KWS / ASR）は、これらの上に構築する呼び出し側の責任です。
 - **`palmimo_sdk.io` が I/O リソースを所有**: ハードウェアとの境界はすべて `io/` 以下に集約します。サーボは `ServoDriver` / `DynamixelDriver`、カメラ取り込みは `HeadCamera`、マイク・スピーカー・ディスプレイは `Microphone` / `MicStream` / `Speaker` / `FaceDisplay` です。上位層はこれらを*利用する*だけで、バックエンドを自ら開くことはありません。`palmimo_sdk.io` は内部層です。利用側は `palmimo_sdk` のルートからインポートします（内部への直接アクセスは ruff TID251 で禁止しています）。重いバックエンド（`dynamixel_sdk` / `cv2` / `piper_plus` / `pyserial` / `sounddevice`）は遅延インポートするため、モジュール自体のインポートはハードウェアに依存しません。これにより、利用側ごとに同じ取り込み処理が重複するのを防ぎます（画像の*処理*はアプリ、*取り込み*は SDK に置きます）。 `MicStream` は、複数の利用側で 1 つの物理マイクを共有するリソースです（常時稼働する VAD、必要時の ASR 取り込み、ノイズ除去器など）。バックグラウンドスレッドで 1 つの `sounddevice.InputStream` を開き、各チャンクをすべての `subscribe()` 済みの利用側へ配信します。`Microphone` と `MicStream` が同じ物理マイクを指すことは、両方に同じ `device_key` 文字列を与えるという*規約*だけで表現します（デバイスの同一性を照合する仕組みはありません）
 - **`palmimo_sdk.audio` は純粋な処理層**: `io` がハードウェアを所有して生のバイト列や配列を返す一方、`audio` はサンプルストリームを変換するだけで、I/O を持ちません。 `engine.py` がサーボ I/O を持たないのと同じ分離です。GTCRN ノイズ除去（`denoise.py` の `SpeechDenoiser` / `StreamingDenoiser`）と DTLN-AEC 音響エコーキャンセル（`dtln.py` の `DtlnResidual` / `GatedDtlnCanceller`）は両方ともここに置き、`sherpa_onnx` / `ai-edge-litert` / `numpy` を遅延インポートします。`AudioProcessor` （WAV バイト列を受け取り、モノラル WAV バイト列を返す `Protocol`）は、`MicStream` / `Microphone` が取り込んだ音声を通す DI の接点です。任意の数の処理器を直列に接続できますが、入力に複数チャンネルを要求できるのは最初の処理器だけです（`capture_channels` 規約）。`Denoiser` は、この契約の内側で `StreamingDenoiser` を包みます。`EchoCanceller`（`aec.py` 内）も同様に `GatedDtlnCanceller` を包み、マルチチャンネル WAV（マイク + スピーカーの参照信号）を受け取って、モノラルを出力します。`MicStream` の既定値は `processors=[EchoCanceller()]` です（生の音声には `[]` を指定します）
 - **ファサードが周辺機器をまとめて所有**: ファサードはドライバーと対称的に周辺機器を `Palmimo(display=..., speaker=..., camera=..., mic=...)` として所有します。 `connect()` / `disconnect()` で、サーボバスと一緒に開閉します。 `connect()` は接続済みドライバーを自動でウェイクし、`disconnect()` は閉じる前にパーク（ニュートラルへの復帰 + 首のソフトリリース）します。すべての周辺機器は任意です。デバイスがなければ、`set_expression()` / `say()` は何もせず `None` を返します（上位層は物理層が存在するかどうかを知る必要がありません）。ある周辺機器を開いた後に別の周辺機器を開くのに失敗すると、すでに開いたものを閉じてからエラーを再送出するため、部分的な失敗でポートを開いたままにしません。 `set_expression()` / `say()` と違い、`HeadCamera` / `Microphone` の読み取りメソッドはファサードに追加しません。1 つの物理デバイスに複数の読み手があり得るためです（カメラなら VLM の観察と手振りの監視）。利用側は `robot.camera` / `robot.mic` を通じて直接読み取りや録音を行います（`robot.driver.write_positions` と同じ形です）
@@ -64,7 +64,7 @@
 
 ### パッケージ構成
 
-uv 管理のワークスペースに SDK コアを置き、メンバーは `palmimo_sdk` だけです。 `examples/` 以下の各サンプルは、`Palmimo` ファサードを通じて SDK を利用します。ただし、ワークスペースのメンバーではなく、公開済みの `palmimo-sdk` パッケージに依存する独立した uv プロジェクトです。 [examples/README.md](../../../examples/README.md) を参照してください。依存関係は常に一方向で、コアがその上に構築されたパッケージをインポートすることはありません。
+uv ワークスペースのメンバーは `palmimo_sdk` だけです。[palmimo-apps](https://github.com/Jizai-inc/palmimo-apps) の公式アプリは、公開済みの `palmimo-sdk` パッケージに依存し、`Palmimo` ファサードを通じて SDK を利用します。依存関係は一方向で、SDK はその上に構築されたアプリをインポートしません。
 
 ```
 pyproject.toml                          # uv workspace root
@@ -92,11 +92,6 @@ packages/
       audio/aec.py                      # EchoCanceller — AudioProcessor implementation wrapping GatedDtlnCanceller
       audio/processor.py                # AudioProcessor protocol (WAV in/out, DI/cascade) + Denoiser/ClipDenoiser + int16_to_wav/wav_to_int16/wav_to_int16_multi
     tests/                              # engine / robot / driver / kinematics tests
-examples/
-  agents/
-    wakeword/                              # Wake-word voice agent example (Silero VAD + Whisper STT + LLM tool-calling)
-    companion/                             # Always-on companion agent example (idle loop + speech/vision-driven responses, LLM tool-calling)
-    openclaw/                              # Connection kit for driving Palmimo from OpenClaw (self-hosted AI assistant) over the MCP server
 scripts/                                # Supported user diagnostics (diagnose_servos: scan / power / errors / joints / recover / oscillate)
 ```
 
@@ -111,7 +106,7 @@ scripts/                                # Supported user diagnostics (diagnose_s
 1. **ハードウェアに依存しない SDK の入口** — モーターライブラリを直接使うと、呼び出し元が内部実装に結合します。`palmimo_sdk` を唯一の窓口にすることで、ユーザーが知る必要があるのは `Palmimo` ファサードだけになります
 2. **モーション計算と I/O の分離** — 歩容生成、IK、その他のモーション計算は `MotionEngine` に閉じ込め、計算結果（サーボ位置）だけを Driver に渡します。計算層はハードウェアなしでテストできます
 3. **ドライバーの抽象化** — 将来のバックエンドに備え、I/O を `ServoDriver` ABC の内側にカプセル化します
-4. **軽量なコア** — 重いオプション依存関係（voice / tts）は extra の内側に置きます。 `import palmimo_sdk` に必要な基本依存関係は 1 つ（`pyserial`）だけです。その上に構築するアプリレベルの処理は `examples/` のアプリに置きます（これは OSS ライブラリとして配布する前提でもあります）
+4. **軽量なコア** — 重いオプション依存関係（voice / tts）は extra の内側に置きます。 `import palmimo_sdk` に必要な基本依存関係は 1 つ（`pyserial`）だけです。アプリ固有の処理は SDK を利用するアプリが担います。
 
 上のソフトウェアアーキテクチャ図に示すとおり、入口となるクラス `Palmimo` はモーション計算を `MotionEngine` に委譲し、I/O は `ServoDriver` の内側にカプセル化します。基本方針は、**計算（歩容 / IK）と通信（シリアル）を別の層に分けること**です。
 
@@ -149,3 +144,7 @@ scripts/                                # Supported user diagnostics (diagnose_s
 - **ランタイム** — `uv`（[ソフトウェアのセットアップ](../guides/installation.md)が成功する必要があります）
 - **シリアルの権限** — 実行ユーザーが `dialout` グループに所属していること
 - **デバイス名** — `udev` による安定した OpenRB-150 のポート名（USB の抜き差しで番号が変わらないよう固定します）
+
+顔のバックエンドはプロトコル 2 のアセットプレーヤーです。platform が FW とアセットの保存を所有し、FaceDisplay が直列化した再生命令とタップ通知を所有します。ファサードとエージェントの互換 API は共通の名前解決を経てプロトコル 2 の再生に接続します。互換性の境界は [表示名](../reference/api-reference.md#表示名)で定義します。目録は宣言と実機の情報を照合するため、語彙は実際に入っているアセットに追従します。[FaceDisplay](../reference/api-reference.md#facedisplay) を参照してください。
+
+AgentToolSet は表示スキーマとプロンプトの語彙を同じ接続時の目録へ束縛します。[エージェントの表示語彙](../reference/api-reference.md#エージェントの表示語彙)を参照してください。
