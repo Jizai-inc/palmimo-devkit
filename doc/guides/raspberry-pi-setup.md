@@ -139,15 +139,14 @@ dependency sync does not install. Which ones you need depends on the app:
 | App and dependency | Records / captures via | OS dependency |
 |---|---|---|
 | the SDK's `HeadCamera` | `opencv-python` | `v4l-utils` |
-| the SDK's TTS (`palmimo_sdk.io.speaker`) | the `piper` binary | none beyond the voice models |
-| the SDK's `MicStream` / the wake-word agent example | `sounddevice` | `libportaudio2` |
+| the SDK's TTS (`palmimo_sdk.io.speaker`) | the `piper-plus` package | none beyond the voice models |
+| the SDK's `MicStream` | `sounddevice` | `libportaudio2` |
 
 The camera path is the one every camera-using app shares. `opencv-python` needs a
 V4L2 driver, read permission on `/dev/video<id>`, and — on a Lite image — the
 OpenGL runtime its wheel links against. Without `libgl1` the import itself
 fails with `ImportError: libGL.so.1: cannot open shared object file`, which
-disables the MCP server's `capture` tool and stops the companion agent from
-starting at all:
+leaves the MCP server's `capture` tool reporting that no camera is attached:
 
 ```bash
 sudo apt-get update
@@ -155,8 +154,7 @@ sudo apt-get install -y v4l-utils libgl1
 v4l2-ctl --list-devices                 # list connected cameras
 ```
 
-Apps that use the SDK's `sounddevice`-based microphone capture (`MicStream`,
-the wake-word agent example) additionally need the **PortAudio C library**,
+Apps that use the SDK's `sounddevice`-based microphone capture (`MicStream`) additionally need the **PortAudio C library**,
 without which startup fails with `OSError: PortAudio library not found`:
 
 ```bash

@@ -2,7 +2,7 @@
 
 Walking and motion computation is consolidated in `palmimo_sdk`'s `MotionEngine`,
 which is the single source of truth for gait direction and parameters. Every
-front-end — the Python API and the example agent apps under `examples/` — is
+front-end — the Python API and apps built on it — is
 driven through it.
 
 | Path | Best for | How to call it | Implementation files |

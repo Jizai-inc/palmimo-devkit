@@ -10,7 +10,7 @@ robot = Palmimo()
 
 ## Constructor
 
-`Palmimo(gait_speed=0.012, step_length=30.0, step_height=30.0, on_step=None, *, fps=60, driver=None, display=None, speaker=None, camera=None, mic=None, auto_wake=True, thermal_clock=None, arm_overload_current=ARM_OVERLOAD_CURRENT, leg_overload_current=LEG_OVERLOAD_CURRENT, rail_undervoltage_v=RAIL_UNDERVOLTAGE_V, flight_recorder=True, incident_dir=None)`
+`Palmimo(gait_speed=0.012, step_length=30.0, step_height=30.0, on_step=None, *, fps=60, driver=None, display=None, speaker=None, camera=None, mic=None, auto_wake=True, thermal_clock=None, arm_overload_current=ARM_OVERLOAD_CURRENT, leg_overload_current=LEG_OVERLOAD_CURRENT, rail_undervoltage_v=RAIL_UNDERVOLTAGE_V, flight_recorder=True, incident_dir=None, code_version=None)`
 
 The first four arguments are positional-or-keyword; everything after the `*` is keyword-only.
 
@@ -27,7 +27,7 @@ The first four arguments are positional-or-keyword; everything after the `*` is 
 | `thermal_clock` | `None` | Clock injected into the neck thermal and overload guards in place of `time.monotonic`; for tests |
 | `arm_overload_current` / `leg_overload_current` | `ARM_OVERLOAD_CURRENT` / `LEG_OVERLOAD_CURRENT` | See [Overload Guard](#overload-guard) |
 | `rail_undervoltage_v` | `RAIL_UNDERVOLTAGE_V` | See [Rail Undervoltage Guard](#rail-undervoltage-guard) |
-| `flight_recorder` / `incident_dir` | `True` / `None` | See [Servo Flight Recorder](#servo-flight-recorder) |
+| `flight_recorder` / `incident_dir` / `code_version` | `True` / `None` / `None` | See [Servo Flight Recorder](#servo-flight-recorder) |
 
 ## Motion Commands
 
@@ -85,11 +85,9 @@ defaults; see the `_BOW_*` / `_STRETCH_*` ClassVars in `engine.py`.
 robot: the fold drives the knee past the IK model's nominal range, whose
 physical limit is not modeled.
 
-`dance()` is the continuous body sway (run it with `step()` / `run()`) — the
-default in the demo app (runs until stopped, like every motion). For a
-finished one-shot performance — sway a few times, hold, then glide home —
-use `perform_dance()` (see "Dance Tuning"); the demo plays this with
-`--dance-oneshot`.
+`dance()` sways the body continuously while driven by `step()` or `run()`.
+`perform_dance()` sways a few times, holds, then glides back to neutral
+(see "Dance Tuning").
 
 ## Core Methods
 
@@ -201,8 +199,8 @@ Raise `MotionCancelled` if `cancel()` ran since *checkpoint* (from
 Control neck. Returns `False` (without changing the neck target) while
 `robot.neck_lock_active` is `True` (see [Neck Thermal Guard](#neck-thermal-guard));
 `True` otherwise. Can be called during any leg motion. Positive pitch tips the chin
-DOWN (verified on hardware 2026-07); for yaw, which sign turns which way is not
-yet verified on hardware. Each axis accepts three forms, and pitch/yaw each have
+DOWN (verified on hardware 2026-07); positive yaw turns the head to the robot's
+own right, as seen from behind the robot (verified on hardware 2026-11). Each axis accepts three forms, and pitch/yaw each have
 their own dedicated value-object types (so passing a yaw value as `pitch=`
 raises `TypeError` instead of being silently accepted):
 
@@ -261,6 +259,34 @@ Wake from limp: glide to neutral while ramping leg Position_P_Gain from
 of snapping. The neck is held at full gain the whole time so the head can't drop.
 Falls back to a plain glide if the driver can't ramp gain.
 
+When `neck_pitch1` reads more than 200 ticks below its target, the head may be
+resting with its shade caught on the torso plate edge, and gliding every joint
+together would push it into the edge until the neck latches Overload. The neck
+then rises first and alone, while the legs hold where they lie at *start_gain*:
+
+1. `neck_pitch2` pushes the head forward, `neck_pitch1` held: its goal eases
+   400 ticks ahead (1.5 s), and the push holds until `neck_pitch2` reads 250
+   ticks past where it started. The servo trails its goal by up to a second
+   under the head's weight, so this step waits on the read position.
+2. The three neck joints glide in a straight line from there to their targets
+   (1.6 s), then hold for 0.2 s.
+
+The legs then glide as usual, so waking from a drooped pose takes about 3-4 s
+longer. `wake()` stops instead, rewriting every goal to the pose read at that
+moment and raising `WakeAbortedError` with the legs not risen, when any of:
+
+- **The head could not get forward.** `neck_pitch2` has not read 250 ticks
+  past its start 3 s after the push began.
+- **The head did not clear the plate.** After the hold, `neck_pitch1` still
+  reads more than 200 ticks below its target.
+- In both cases `latched` is empty; free the head by hand and call `wake()`
+  again.
+- **A neck servo latched an error.** When the driver supports
+  `read_hardware_errors()`, the neck is read every 6 frames during these steps
+  (about ten times a second at the default `fps=60`). A bit that was not set at
+  the first read stops the wake, with the new bits in `latched`. Power-cycle the
+  robot to clear a latched error.
+
 Reads the starting pose per motor, re-asking each motor the
 first sweep missed up to three times. If some still do not answer, `wake()` raises `RuntimeError`
 naming them and writes nothing to the driver, not even a gain: gliding from a
@@ -315,8 +341,8 @@ Set Position_P_Gain on all motors (`None` restores per-motor defaults captured a
 connect). No-op compute-only or on drivers without gain control.
 
 ### `robot.read_p_gain() -> dict[str, int] | None`
-Read live Position_P_Gain back from the servos, one entry per motor. `None` if no
-driver is attached.
+Read live Position_P_Gain back from the servos, one entry per motor that answered;
+a servo that does not answer is left out. `None` if no driver is attached.
 
 ### `robot.set_iir(enabled: bool, alpha: float | None = None) -> None`
 Enable/disable the command-side IIR low-pass on the goal stream. *alpha* in (0, 1]:
@@ -574,7 +600,7 @@ that outlive their connect deadline retain reservations until late cleanup
 closes the orphaned handle. These paths log the delayed cleanup; another
 process remains blocked while the device is still owned.
 
-LeRobot plugin scripts open LeRobot's `DynamixelMotorsBus` directly and therefore do not participate in SDK reservations.
+LeRobot plugin scripts open LeRobot's `SerialMotorsBus` directly and therefore do not participate in SDK reservations.
 
 ### `robot.connect() -> Palmimo`
 Open whichever resources are attached and return `self`, in this order: the
@@ -667,10 +693,13 @@ so guarding each step against `Exception` alone let it escape with the
 peripherals half-closed and the servos still energised.
 
 ### `robot.set_expression(name: str, hold_ms: int = 0) -> str | None`
-Show a face expression. `name` is case-insensitive; firmware aliases resolve
-on-device. `hold_ms > 0` auto-returns the face to IDLE after that many ms; `0`
-(default) holds until the next expression. Returns the firmware reply line, or
-`None` when no display is attached (a no-op).
+Deprecated display alias using the [legacy expression map](#migration-from-01x).
+See that section for name resolution. Calls emit `DeprecationWarning`. `hold_ms > 0` returns to idle after that many milliseconds;
+`0` holds until another display command, or until an asset marked to play once ends. Returns the successful firmware reply,
+or `None` when no display is attached. With an attached display, malformed names
+or invalid `hold_ms` raise `ValueError`; unsupported names and playback failures
+raise `FaceDisplayError` rather than returning an `ERR` reply.
+See [FaceDisplay](#facedisplay) for the asset API.
 
 ### `robot.say(text: str, lang: str | None = None) -> SpeechHandle | None`
 Speak `text` through the attached speaker (non-blocking). `lang` (`"en"` /
@@ -1069,11 +1098,17 @@ when an axis answers again after going silent, the next `step()` (never a
 `wake()` / `sleep()` / `return_to_neutral()` glide) re-arms it: if no hardware
 error is latched on it, it gets back the gain the robot last gave it, its goal
 is set to where it is, its profile is restored, and its torque is turned on, as
-`connect()` does. Gesture tuning is then reapplied. Every write is idempotent,
-so a servo that never rebooted is left as it was. An axis is not re-armed when a
+`connect()` does. Gesture tuning is then reapplied. A servo that only missed a
+sweep and never rebooted keeps its torque and gain, but its goal is pulled to
+where it is and its profile goes back to the driver's connect-time value until
+the next frame and gesture sync write their own; a profile set later through
+the driver is not restored. An axis is not re-armed when a
 hardware error is latched on it (the servo shut itself down; reboot or
 power-cycle it), when the overload guard cut its torque, or when a failed
-`limp()` exit left it limp. Each attempt is recorded as a `ReArm` (frozen
+`limp()` exit left it limp. An attempt that fails on the bus (a write raises,
+or the servo does not answer the hardware-error read) is tried again on a later
+`step()`, up to `REARM_ATTEMPTS` (3) attempts `REARM_RETRY_INTERVAL_S` (0.5 s)
+apart, since a servo that just rebooted may miss a reply. Each attempt is recorded as a `ReArm` (frozen
 dataclass: `motor`, `armed`, `reason`, `at`) and logged.
 
 **Rebooting.** A hardware error stays latched until the servo reboots.
@@ -1083,6 +1118,8 @@ its gain, profile and goal at their power-on defaults. Its overload streaks
 restart, as when a silent axis is watched again. An axis whose torque the
 overload guard cut, or that a failed `limp()` exit left limp, is neither
 rebooted nor armed. One servo that does not come back does not stop the rest.
+An attempt that fails on the bus is followed by re-arm attempts on later
+`step()` calls, as above; the servo is not rebooted again.
 It returns one `ReArm` per servo, which also goes to `drain_rearms()`; a servo
 not re-armed stays in `unarmed_motors`. The servo is limp while it boots, so a
 loaded joint sags: call it between steps, from the thread that steps the robot,
@@ -1225,19 +1262,34 @@ Recording-related constructor parameters (other parameters omitted):
 
 ```text
 Palmimo(*, flight_recorder: bool = True,
-        incident_dir: str | os.PathLike[str] | None = None, ...)
+        incident_dir: str | os.PathLike[str] | None = None,
+        code_version: CodeVersion | None = None, ...)
 ```
 
 | Parameter | Contract |
 |-----------|----------|
 | `flight_recorder` | `True` enables capture with an attached driver. `False` disables recorder telemetry capture and hardware-error polling, ignores `incident_dir`, and leaves the safety guards enabled according to their own settings. No driver means no recorder activity. |
 | `incident_dir` | Explicit destination converted to `Path` at construction; relative paths retain their normal working-directory meaning. `None` resolves the default at the first driver connection and retains it across reconnects. Construction and connection without an open incident do not create the directory. |
+| `code_version` | The code this process started from, copied into every [incident header](#files-and-header). `None` records the git fields as `null`. |
 
 `default_incident_dir() -> pathlib.Path` is exported from `palmimo_sdk`. Each call
 resolves the current environment without creating a directory: an absolute,
 nonempty `XDG_STATE_HOME` gives `$XDG_STATE_HOME/palmimo/incidents`; otherwise the
 result is `Path.home() / ".local/state/palmimo/incidents"`. An empty or relative
 `XDG_STATE_HOME` uses the fallback.
+
+`CodeVersion` is a frozen dataclass exported from `palmimo_sdk`. The SDK never
+runs `git`; the caller resolves the version once at startup and passes it in.
+Every field defaults to unknown. A value of another type raises `TypeError` at
+construction, so a bad version fails before the robot moves rather than when
+an incident is written:
+
+| Field | Type | Meaning |
+|-------|------|---------|
+| `commit` | `str \| None` | Short hash of the checkout's `HEAD` |
+| `branch` | `str \| None` | Checked-out branch; `None` when detached |
+| `dirty` | `bool \| None` | Whether a tracked file differs from `HEAD` |
+| `packages` | `Mapping[str, str \| None]` | Installed version of each distribution the caller names |
 
 Read-only properties:
 
@@ -1310,6 +1362,8 @@ Collisions add `-1`, `-2`, and so on before `.jsonl`. A temporary file appends
 | `post_s` | Planned deadline relative to the first trigger, in seconds: normally `2.0`; newly latched axes can extend it up to `4.0` |
 | `post_s_captured` | Maximum sample `t`, clamped to at least zero, across both tiers; seconds, not a guarantee of continuous coverage |
 | `truncated` | Whether `post_s_captured < post_s`; early flushes or insufficient coverage may set it. Automatic flushing waits for a fast sample at or beyond the planned tail, with a 0.25-second grace limit when fast sweeps stop |
+| `commit` / `branch` / `dirty` | The `code_version` fields of the same names; `null` when no `code_version` was passed or the field is unknown |
+| `packages` | Distribution name to installed version (`null` if not installed): the `code_version` packages, with `"palmimo-sdk"` always set by the recorder from its own installed metadata |
 
 Hardware-error bits use the same definitions as
 [`HardwareErrorRead` and `describe_hardware_error()`](#servodriver).
@@ -1562,14 +1616,16 @@ this instead of `read_positions()`. Optional capability; the default raises
 `NotImplementedError`.
 
 `ServoDriver.read_telemetry(motors=None)` returns a `ServoTelemetry` of
-`current` (raw signed), `voltage` (V), `temperature` (°C) and `position` (raw
-tick) in one sweep, with the same `silent` / `unreached` bookkeeping. The
+`current` (raw signed), `voltage` (V), `temperature` (°C), `position` (raw
+tick), `velocity` (signed deg/s in the servo's rotation direction), and `pwm`
+(signed output %, −100 to 100) in one sweep, with the same `silent` / `unreached`
+bookkeeping. The driver converts velocity and PWM to physical units; their
+mappings default to empty for backends that do not supply them. Motors that
+did not answer are omitted from every mapping. The
 [Rail Undervoltage Guard](#rail-undervoltage-guard) reads `voltage`.
 `ServoDriver.set_torque_enabled(enabled, motors=None)` switches torque on the
 named motors (every motor when `None`). Both are optional capabilities; the
-defaults raise `NotImplementedError`. On `DynamixelDriver`, switching torque on
-(which `connect()` also does) raises `RuntimeError` naming any servo that has a
-hardware error latched, because torque does not take on a servo that has shut down.
+defaults raise `NotImplementedError`.
 `ServoDriver.arm(motors)` puts the named motors back to work as `connect()` leaves
 them: goal at the present position, default profile, torque on (the gain is the
 caller's to write). It is an optional capability too, and what
@@ -1622,6 +1678,8 @@ The bundled hardware backend (Dynamixel serial bus; needs the `palmimo-sdk[hardw
 
 `connect()` seeds each motor's Goal_Position from its present position before enabling torque. If any motor's position cannot be read after four attempts, `connect()` raises `ConnectionError` naming the motors and torque stays off.
 
+Switching torque on (which `connect()` also does) raises `RuntimeError` naming any servo that has a hardware error latched, because torque does not take on a servo that has shut down.
+
 ```python
 from palmimo_sdk import SUPPORTED_MOTOR_MODELS, palmimo_motor_ids
 
@@ -1656,6 +1714,154 @@ Calling it yourself is only needed to print or log the resolved path —
 `DynamixelDriver(port=None)` (the default) runs the same detection at
 `connect()` time, mirroring `FaceDisplay(port=None)`.
 
+## FaceDisplay
+
+`FaceDisplay(port=None, *, timeout=1.0, on_power_event=None,
+serial_factory=None, connect_timeout=5.0)` is the protocol 2 client. `connect()`
+reserves the display, opens its serial port, starts the event reader, and checks
+`HELLO`. An incompatible protocol (including v1's `ERR HELLO (try LIST)`) raises
+`FaceDisplayFirmwareError`, a `FaceDisplayError` subclass, and closes the port.
+The platform must switch the firmware before the app starts. The SDK ships
+`palmimo_sdk/display_firmware.json` declaring schema 1, protocol 2;
+[the protocol reference](display-protocol.md) owns the wire and firmware-selection
+contract. `disconnect()` closes the port and invalidates the catalog cache.
+
+| Method | Result and behavior |
+|---|---|
+| `play(id, hold_ms=None)` | Reply string. Plays a standard asset or a present, described asset of the current app, repeating as the asset is marked (see `PLAY` in the [display protocol](display-protocol.md)). A positive integer `hold_ms` returns to idle afterwards; `None` keeps playing until the next display command, or until an asset marked to play once ends. Accepts a [display name](#display-names) or full ID; replies always contain the full ID. Explicit standard IDs remain permitted when absent from the catalog; firmware reports missing assets. Invalid or unowned inputs raise `ValueError` before sending PLAY |
+| `stop()` / `idle()` | Reply string. Idle screen, leaving live frames and resetting parameters; `idle()` is a compatibility alias |
+| `param(sid, *values)` | Reply string. Finite decimal slot values. `ERR PARAM NOSLOT` logs a warning and is returned without an exception, allowing standard assets to be replaced by images |
+| `on_tap(callback)` | Registers `callback(x, y)`, or `None` to unsubscribe. Coordinates are panel pixels, 0–479 |
+| `power(on)` / `wake()` | Reply string. Change power / play the wake screen |
+| `set_brightness(percent)` | Reply string. Integer 0–100; invalid input raises `ValueError` |
+| `ping()` | `True` after PONG; failures raise `FaceDisplayError` |
+| `version()` | Firmware version string |
+| `stat()` | Dictionary of firmware status strings, including `power` and `proto` |
+| `assets()` | All ASSET LIST pages as dictionaries with `id`, `kind`, `bytes`, `crc32` |
+| `asset_info(id)` | The same metadata plus `params`, a dictionary from slot IDs to integer dimensions; follows every slot page. Invalid asset metadata returns `None`; invalid slots are omitted with a warning |
+| `stream_frame(w, h, rgb565_bytes)` | Reply string. One RGB565 little-endian frame, integer dimensions 1–169 and exactly `w * h * 2` bytes. Transfers at most 16 KiB ahead of ACKs and waits for the final response |
+| `catalog(tags=(), locale=None)` | List of the described entries below, matching **all** requested tags |
+| `set_expression(name, hold_ms=0)` | Deprecated playback using the [legacy expression map](#migration-from-01x). Emits `DeprecationWarning`; `0` holds until another display command, or until an asset marked to play once ends. Malformed names or invalid holds raise `ValueError`; unsupported names and playback failures raise `FaceDisplayError` |
+| `list_expressions()` | Deprecated space-separated standard names from `catalog()`. Emits `DeprecationWarning`; use `catalog()` for metadata |
+
+The reader always runs, including while no command is pending. Tap callbacks and
+`on_power_event(bool)` run on that thread; keep them short and thread-safe and
+send heavy work to the app's event loop. Synchronous display commands from a
+callback raise `FaceDisplayError`. Callback exceptions are logged; the reader
+continues. Commands are serialized through their final replies, with events
+skipped. `timeout` bounds each command or whole frame transfer; the serial open
+has the separate `connect_timeout` deadline. Firmware final errors raise
+`FaceDisplayError` except NOSLOT above. Timeouts, malformed replies, interrupted
+transfers, I/O failures, and `ERR XFER TIMEOUT` close the connection; reconnect
+before reuse so a delayed reply cannot satisfy another command. Asset storage
+commands (PUT, DEL, READ) are not exposed.
+
+### Display names
+
+`FaceDisplay.play(id, hold_ms=None)`, the `play_asset` tool's `id`, and a motion
+tool's `face` accept names as well as full IDs. The same resolver is used by
+the deprecated APIs. Inputs are trimmed and lowercased, including full IDs:
+`play(" SUSHI ")` and `play("Palmimo/Happy")` are valid forms. Ownerless names
+must match `^[a-z0-9][a-z0-9._-]{0,39}$` after normalization.
+
+Resolution follows this order:
+
+1. An input containing `/` is a full ID. Playback retains the existing
+   standard/current-app ownership checks.
+2. A name declared in the app selected by `PALMIMO_APP_ID` selects that app's
+   asset. For example, `happy` selects `<app ID>/happy` when both the app and
+   standard catalog contain that name.
+3. Otherwise a name in the standard catalog selects `palmimo/<name>`.
+4. Only deprecated APIs and motion `face` arguments also accept the legacy
+   aliases below, after both exact-name lookups fail. Alias use is deprecated.
+5. If nothing matches, playback fails; no other app's asset is searched. With
+   no `PALMIMO_APP_ID`, ownerless lookup only uses the standard catalog.
+
+| Legacy alias | Standard asset |
+|---|---|
+| `smile`, `laugh` | `palmimo/happy` |
+| `surprised` | `palmimo/surprise` |
+| `sleep` | `palmimo/sleeping` |
+
+An app's asset actually named `smile` wins over the alias, including through
+`set_expression()`. New `play()` / `play_asset` calls do not use aliases.
+Unresolved names prompt the caller to use a catalog ID or declare an app asset.
+`play()` raises `ValueError` for unresolved, invalid, or unowned input;
+`set_expression()` uses `FaceDisplayError` for unresolved names. Tool execution
+returns `ToolResult(is_error=True)` for unavailable displays, resolution errors,
+and playback failures. Malformed input still raises `ValueError` at the direct
+SDK boundary.
+
+`catalog()` retains each full `id` and adds `name`, the shortest input that
+selects that entry. Normally it is the asset name alone. If the app shadows a
+standard name, the app uses `happy` and the standard entry uses `palmimo/happy`.
+Collision detection uses the whole catalog before tag filtering, so every
+returned `name` round-trips through `play()` to its own `id`.
+
+Tool schema choices and `render_display_prompt()` use `name`. Tool validation
+also accepts the same entry's full ID for existing callers, with `face` additionally
+allowing aliases. A tool's tag filter limits its accepted assets; a filtered-out
+app asset cannot silently fall back to the standard asset it shadows. Parameter
+validation uses the resolved asset's slots. The SDK expands names internally:
+PLAY commands, replies, and asset IDs exposed by firmware events stay full IDs.
+`assets()` remains the firmware's unmodified full-ID inventory.
+
+### Migration from 0.1.x
+
+The following compatibility entry points remain deprecated in 0.2.x and are
+scheduled for removal in 0.3.0. Calls emit `DeprecationWarning`. The old classes
+remain importable from `palmimo_sdk.agent.tools`; `FaceExpression` remains an
+importable type alias, while motion `face` arguments accept `str | None`.
+
+| Compatibility entry point | Preferred API |
+|---|---|
+| `FaceDisplay.set_expression(name, hold_ms=0)` | `display.play(id, hold_ms=None)`; a positive `hold_ms` is forwarded |
+| `Palmimo.set_expression(name, hold_ms=0)` | `robot.display.play(id, hold_ms=None)` when a display is attached |
+| `SetFaceTool(name=...)` / `set_face` | `PlayAssetTool(id=...)` / `play_asset`; holds until another command |
+| `ShowEmojiTool(name=..., seconds=3.0)` / `show_emoji` | `PlayAssetTool(id=..., hold_ms=3000)`; `seconds` remains 0.5–10.0 |
+| A legacy alias in a motion's `face` argument | The catalog entry's `name` or full ID |
+| `display.list_expressions()` | `display.catalog()` |
+
+`set_face` and `show_emoji` are absent from the default toolset. They are
+available through explicit `AgentToolSet(..., include=["set_face", "show_emoji"])`
+or custom registration. The MCP server uses the same defaults, and its `--include`
+and `--exclude` accept the two names as well.
+
+Deprecated entry points follow [Display names](#display-names), including app-first
+lookup and optional alias fallback. `set_face(name)` has the same playback and
+error result as `play_asset(id=name)`; `show_emoji(name, seconds)` corresponds to
+`play_asset(id=name, hold_ms=seconds*1000)`. Only the deprecated entries accept
+aliases, and they have no `params` argument. A zero `hold_ms` keeps the display
+until another command; positive values return to idle after that many ms.
+
+Old topic emoji names do not imply built-in firmware artwork. An app can
+ship an asset named `sushi` in its schema 2 manifest and catalog: with
+`PALMIMO_APP_ID` set, old `set_expression("SUSHI")` and
+`ShowEmojiTool(name="SUSHI")` calls then select `<app ID>/sushi` without code
+changes. The same applies to names such as `HATENA`, `BIKKURI`, `WAKEUP`,
+`IDEA`, and `HEART` when the app supplies them. Use `wake()` for the built-in
+wake screen. A missing device asset can still cause PLAY to fail.
+
+### Catalog entries
+
+`catalog()` joins the platform's standard declarations and the current app's
+resolved declarations with ASSET LIST and ASSET INFO. The declaration format and
+paths belong to [Display assets](app-manifest.md#display-assets).
+`PALMIMO_APP_ID` selects the app; when unset there are no app assets. Only standard
+and that app's described, present assets are offered. Declared IDs absent from
+firmware are omitted with a counted diagnostic identifying synchronization as the
+reason. Missing or malformed declaration files and invalid entries are logged.
+The first catalog query caches declarations and live metadata until reconnect.
+
+Each entry has `id`, `name` (see [Display names](#display-names)), `kind` (`vector`, `image`, `gif`), `description`, `tags`,
+`params` (slot ID → `{"description": str, "dim": int}`), and `translations`.
+Only declared slots that remain in the live asset are included. `kind` and `dim`
+come from firmware, so replacing a vector asset with an image removes its slots.
+`translations` retains the declaration's locale map. `locale` selects each
+asset/parameter description by exact locale, then base language, then original
+text; `None` uses the original. Returned entries can be modified without changing
+the cached catalog.
+
 ### `find_face_port() -> str | None`
 Return the serial device path of the attached face display, or `None` when none is found. It matches the face display's USB vendor ID (`0x2E8A`), so on a Pi, where the face and the servo bus both appear as `/dev/ttyACM*`, it picks the face and not the bus. With several face displays attached it logs a warning and returns the first.
 
@@ -1689,6 +1895,102 @@ except DynamixelConnectTimeoutError as e:
     print(e)  # "Timed out connecting to the Dynamixel servo bus on ... "
 ```
 
+## Agent display vocabulary
+
+`AgentToolSet(robot, include=None, exclude=None, display_tags=(), display_locale=None)`
+uses the connected display's [catalog](#catalog-entries) for display selections and
+localized descriptions. `display_tags` requires every requested tag;
+`display_locale` follows the catalog's exact/base/original selection. The toolset
+owns a snapshot, not the connection. Construct it after connecting, or call
+`refresh_display()` after connection and every reconnect before the next model
+session. A failed refresh clears old choices and re-raises. Refresh and custom
+registration raise `RuntimeError` during an active tool call.
+
+`play_asset(id, hold_ms=None, params=None)` is the preferred display tool;
+see [migration from 0.1.x](#migration-from-01x) for compatibility entry points. Names and descriptions come from that snapshot; a positive
+integer `hold_ms` returns to idle afterwards. Optional `params` maps declared
+slot IDs to numeric arrays. Schemas describe their dimensions and descriptions;
+validation checks slots, finite values, and dimensions for the selected asset
+before PLAY. Parameter schemas describe the union of available slot shapes;
+the selected asset/slot association is checked by runtime validation.
+Overrides run after PLAY. NOSLOT is a warning and playback continues.
+Other display failures produce an error result. There is no parameter-editing
+operation detached from playback, so overrides cannot accidentally affect a
+different asset selected by an intervening action.
+
+Motion tools' optional `face` argument follows [Display names](#display-names)
+and plays before motion. Asset meanings are rendered once in the system prompt;
+tool schemas enumerate the available display selections without repeating those meanings.
+Unknown or unavailable faces are ignored and noted in the result, just like
+display failures, without preventing motion. Without
+a connected display or with an empty catalog, `play_asset` and motion `face`
+properties are omitted; a supplied face is still handled as a best-effort request. Custom
+`Expressive` subclasses registered with `register()` are bound in the same way;
+shared base classes and other toolsets are not changed. Include/exclude operates
+on registered tool names before this availability filter.
+
+`toolset.display_catalog` returns a copy of the snapshot for application prompts.
+`palmimo_sdk.agent.render_display_prompt(template, catalog)` replaces the literal
+`{{display_assets}}` with display selections, descriptions, and parameter metadata
+from that snapshot, or an unavailable message when empty. It adds no fallback vocabulary.
+MCP exposes these same bound schemas; its CLI connects before building them.
+After reconnecting an embedded server, refresh its toolset before listing tools
+for a new model session.
+
+## palmimo_sdk.agent.Tool
+
+A custom tool subclasses `Tool`, sets the `name` and `description`
+ClassVars, declares its LLM-visible arguments as pydantic fields, and
+implements `execute(robot) -> ToolResult`. Register it on a toolset with
+`AgentToolSet.register(MyTool)`; MCP clients see it too, because the MCP
+server calls tools through `AgentToolSet.call()`.
+
+Two ClassVars describe how the tool behaves. Both default to `False`.
+
+| ClassVar | Set it to `True` when | Effect |
+|----------|----------------------|--------|
+| `long_running` | `execute()` runs a timed motion (`robot.run(seconds=...)`) that a caller may cancel mid-way | Marks the tool as safe to race against `AgentToolSet.cancel_running()` |
+| `drives_servos` | `execute()` commands the legs or neck | `AgentToolSet.call()` appends `(no servo bus connected; nothing moved)` to the result when the robot has no servo bus |
+
+A tool that moves the robot sets `drives_servos = True` and leaves the
+missing-bus case to `AgentToolSet.call()`; `execute()` does not check
+`robot.is_connected` itself. Leave it `False` for a tool that only uses a
+peripheral (display, speaker, camera): that tool reports a missing
+peripheral in its own result text.
+
+```python
+from typing import ClassVar
+
+from pydantic import Field
+
+from palmimo_sdk.agent import AgentToolSet, PalmimoLike, Tool, ToolResult
+
+
+class GlanceLeftTool(Tool):
+    name: ClassVar[str] = "glance_left"
+    description: ClassVar[str] = "Turn the head left for a moment, then back to center."
+    long_running: ClassVar[bool] = True
+    drives_servos: ClassVar[bool] = True
+
+    seconds: float = Field(default=1.0, gt=0, le=5, description="How long to hold the glance.")
+
+    def execute(self, robot: PalmimoLike) -> ToolResult:
+        robot.look(yaw=0.6)
+        try:
+            robot.run(seconds=self.seconds)
+        finally:
+            robot.look_center()
+            robot.run(seconds=0.5)
+        return ToolResult(text=f"glanced left for {self.seconds}s")
+
+
+tools = AgentToolSet(robot)
+tools.register(GlanceLeftTool)
+```
+
+Called without a servo bus, `glance_left` returns
+`glanced left for 1.0s (no servo bus connected; nothing moved)`.
+
 ## palmimo_sdk.agent typing
 
 `palmimo_sdk` ships a `py.typed` marker (PEP 561), so its annotations reach
@@ -1716,6 +2018,13 @@ dispatches `tools/call` requests to `await toolset.call(name, arguments)`, via
 the `on_list_tools`/`on_call_tool` handlers `Server` takes on the MCP Python
 SDK 2.x. Building the server does not connect the robot or start serving —
 see the CLI below.
+
+Initialization instructions carry the connected display catalog's names, asset
+meanings, and slot descriptions once, including when `play_asset` is excluded
+and only motion tools accept a `face` argument. Tool schemas do not repeat the
+asset meanings. This vocabulary uses `toolset.display_catalog` at server
+construction; later catalog refreshes require a new server to publish updated
+instructions.
 
 ```python
 from palmimo_sdk import Palmimo
@@ -1767,9 +2076,10 @@ stdout handler here would corrupt every stdio-transport session, since stdout
 is the MCP protocol stream on that transport.
 
 ### CLI: `python -m palmimo_sdk.mcp`
-Wires a real `Palmimo` (servo bus, face display, speaker, head camera — each
-degrading to `None` on failure the same way `_build_servo_driver` does in the
-wake-word example) to `build_mcp_server()` and serves it, over either stdio
+Wires a real `Palmimo` to `build_mcp_server()`. The servo bus, face display,
+speaker, and head camera each degrade to `None` if unavailable. Reservation
+failures and incompatible display firmware abort startup with exit status 1.
+The server supports stdio
 (the default, for a local MCP client sharing this process's stdin/stdout) or
 streamable HTTP (for a client on a different machine than the robot). See
 [the MCP server guide](../guides/mcp-server.md) for the run commands, the full CLI flag

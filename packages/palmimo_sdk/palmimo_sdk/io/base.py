@@ -42,6 +42,10 @@ class ServoTelemetry:
         silent (tuple[str, ...]): Motors that were asked and did not answer.
         unreached (tuple[str, ...]): Motors the sweep stopped short of, which is
             evidence about the sweep rather than about those motors.
+        velocity (Mapping[str, float]): Motor name -> measured angular velocity,
+            in signed deg/s along the servo's rotation direction.
+        pwm (Mapping[str, float]): Motor name -> output PWM, in signed percent
+            (-100 to 100), with the sign indicating the servo's output direction.
     """
 
     current: Mapping[str, int] = field(default_factory=dict)
@@ -50,6 +54,8 @@ class ServoTelemetry:
     position: Mapping[str, int] = field(default_factory=dict)
     silent: tuple[str, ...] = ()
     unreached: tuple[str, ...] = ()
+    velocity: Mapping[str, float] = field(default_factory=dict)
+    pwm: Mapping[str, float] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)

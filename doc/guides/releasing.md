@@ -1,10 +1,9 @@
 # Releasing
 
-How to publish independent SDK and example-catalog releases.
+How to release the Palmimo SDK.
 
 An SDK release marks a validated SDK revision and publishes `palmimo-sdk` to
-PyPI. An examples release publishes the official-app catalog used by Palmimo
-Portal. Neither kind pushes anything to a device. If you have a clone of this
+PyPI. Publishing the SDK does not update devices. If you have a clone of this
 repository, update it by fetching and checking out a tag (or by pulling
 `main`), not by downloading a release asset.
 
@@ -12,7 +11,7 @@ Palmimo Portal is a separate product, maintained in its own
 repository; it self-updates from there, independently of this repository's
 releases.
 
-## 1. SDK releases
+## SDK releases
 
 - SDK tags are `vX.Y.Z`, optionally with an `-rcN` pre-release suffix
   (`vX.Y.Z-rc1`). The release workflow rejects any other shape.
@@ -62,7 +61,7 @@ Pushing a `v*` tag triggers `.github/workflows/release.yml`:
    stray commit. An `-rcN` tag may point at a pull request's branch, so a
    candidate can be verified on a device before the pull request merges.
 2. Creates the release as a **draft**, with GitHub's auto-generated notes
-   (shaped by `.github/release.yml` — see [Labels](#3-labels-that-drive-the-notes)
+   (shaped by `.github/release.yml` — see [Labels](#labels-that-drive-the-notes)
    below). An `-rcN` tag is created with `--prerelease` so it can never
    surface as `releases/latest`.
 Re-running the workflow for a tag that already has a release does nothing
@@ -92,39 +91,7 @@ never accepts a version it already holds, so once the `pypi` upload itself
 has gone through there is nothing to re-run: fix the problem and cut a new
 patch version instead.
 
-## 2. Examples catalog releases
-
-Catalog tags are `examples-vX.Y.Z`, optionally with an `-rcN` pre-release
-suffix (`examples-vX.Y.Z-rc1`). Use an examples tag for a catalog change even when
-the SDK version does not change. Never delete or move a published tag; publish
-a newer tag instead.
-
-1. Merge the example and manifest changes to `main` and confirm CI is green.
-2. Tag that merged commit and push the tag:
-
-   ```bash
-   git tag -a examples-vX.Y.Z -m "examples-vX.Y.Z"
-   git push origin examples-vX.Y.Z
-   ```
-
-3. Open the draft release on GitHub, review its generated notes, then publish
-   it. Leave "Set as the latest release" unticked: the repository's latest
-   release is the SDK's, and Portal finds the catalog by its `examples-v`
-   tag, not by `releases/latest`.
-
-Pushing either kind of tag runs `.github/workflows/release.yml`, with the
-same tag-shape and `main` checks as an SDK tag, and creates a draft release
-with generated notes. An `-rcN` tag is marked as a GitHub pre-release. For
-an `examples-v*` tag only, it also builds
-`palmimo-catalog-<tag>.json` and its `.sha256` from every example manifest
-(see [App Manifest](../reference/app-manifest.md)), then attaches both to the
-draft. Publishing an examples release does not invoke `publish.yml`, so it
-never publishes to TestPyPI or PyPI.
-
-Palmimo Portal reads the catalog only from `examples-v` releases. Its release
-selection is maintained in the Portal repository.
-
-## 3. Labels that drive the notes
+## Labels that drive the notes
 
 Label a pull request with one of these **before merging** so
 `.github/release.yml` files it under the right heading:
@@ -133,18 +100,17 @@ Label a pull request with one of these **before merging** so
 |---|---|
 | `breaking-change` | Breaking changes |
 | `sdk`, `motion` | SDK & motions |
-| `example`, `integration` | Examples & integrations |
+| `integration` | Integrations |
 | `bug` | Fixes |
 | `documentation` | Documentation |
 | `skip-changelog` | excluded entirely |
 | `dependencies` | excluded entirely |
 | (none of the above) | Other changes |
 
-## 4. Verifying a release
+## Verifying a release
 
 ```bash
 gh release view vX.Y.Z
-gh release view examples-vX.Y.Z
 ```
 
 ## Release notes template

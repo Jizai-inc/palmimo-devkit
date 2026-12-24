@@ -5,6 +5,9 @@ The bus itself needs a serial port, but the two decisions a span read makes
 functions here, so they are pinned without one.
 """
 
+import time
+from collections.abc import Callable
+
 import dynamixel_sdk
 import pytest
 
@@ -16,6 +19,7 @@ from palmimo_sdk.io._dynamixel_bus import (
     slice_field,
     span_of,
 )
+from palmimo_sdk.io.dynamixel import _TORQUE_OFF_RETRY
 
 
 # Comm results, matching the vendored SDK's robotis_def constants.
@@ -176,6 +180,27 @@ def make_bus(reader: FakeSyncReader, motors: dict[str, int]) -> DynamixelBus:
 
 
 MOTORS = {"leg_1_yaw": 1, "leg_1_pitch1": 2, "leg_1_pitch2": 3}
+
+
+@pytest.mark.parametrize("direction", [-1, 0, 1])
+def test_read_telemetry_converts_signed_register_bytes_to_physical_units(direction: int) -> None:
+    from palmimo_sdk.io.dynamixel import DynamixelDriver
+
+    # Wire bytes, including two's complement, independent of the decoder's table.
+    answer = [0] * 23
+    answer[0:2] = list((direction * 885).to_bytes(2, "little", signed=True))
+    answer[4:8] = list((direction * 100).to_bytes(4, "little", signed=True))
+    reader = FakeSyncReader({1: answer})
+    bus = make_bus(reader, {"leg_1_yaw": 1})
+    driver = DynamixelDriver()
+    driver._bus = bus
+
+    telemetry = driver.read_telemetry()
+
+    assert telemetry.velocity == {"leg_1_yaw": pytest.approx(direction * 137.4)}
+    assert telemetry.pwm == {"leg_1_yaw": pytest.approx(direction * 100.0)}
+    assert reader.tx_calls == 1
+    assert (reader.start_address, reader.data_length) == (124, 23)
 
 
 def test_sync_read_span_reads_every_motor_that_answers() -> None:
@@ -344,6 +369,57 @@ def test_disable_torque_retries_a_dropped_reply_a_bounded_number_of_times(
         bus.disable_torque(num_retry=1)
 
     assert handler.writes == writes
+
+
+class SilentSerial:
+    """A serial port that takes every packet and never answers, like an unplugged servo."""
+
+    def __init__(self) -> None:
+        self.packets_sent = 0
+
+    def write(self, packet: bytes) -> int:
+        self.packets_sent += 1
+        return len(packet)
+
+    def read(self, length: int) -> bytes:
+        return b""
+
+    def reset_input_buffer(self) -> None:
+        pass
+
+    def flush(self) -> None:
+        pass
+
+    def close(self) -> None:
+        pass
+
+
+@pytest.mark.parametrize(
+    ("cut", "tries"),
+    [
+        (lambda bus: bus.disable_torque(num_retry=_TORQUE_OFF_RETRY), 1 + _TORQUE_OFF_RETRY),
+        (lambda bus: bus.disconnect(), 6),
+    ],
+    ids=["guard_cut", "disconnect"],
+)
+def test_disable_torque_on_a_silent_servo_stalls_for_tens_of_milliseconds_per_try(
+    cut: Callable[[DynamixelBus], None], tries: int
+) -> None:
+    """The SDK's own per-packet timeout (about 34 ms at 1 Mbaud) bounds the stall, through the real handlers."""
+    bus = DynamixelBus(port="/dev/null", motors={"leg_1_yaw": 1}, model="xc330-m288")
+    serial = SilentSerial()
+    bus.port_handler.ser = serial
+    bus.port_handler.is_open = True
+    bus.port_handler.baudrate = 1_000_000
+    bus.port_handler.tx_time_per_byte = 1000.0 / bus.port_handler.baudrate * 10.0
+
+    start = time.monotonic()
+    with pytest.raises(ConnectionError, match=r"1 motor\(s\): leg_1_yaw"):
+        cut(bus)
+    elapsed = time.monotonic() - start
+
+    assert serial.packets_sent == tries
+    assert elapsed < tries * 0.1
 
 
 @pytest.mark.parametrize(

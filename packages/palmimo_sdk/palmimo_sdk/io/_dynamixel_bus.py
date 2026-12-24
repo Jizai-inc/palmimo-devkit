@@ -31,9 +31,6 @@ logger = logging.getLogger(__name__)
 PROTOCOL_VERSION = 2.0
 """Dynamixel Protocol 2.0."""
 
-_DEFAULT_TIMEOUT_MS = 1000
-"""Packet timeout applied after connect."""
-
 OPERATING_MODE_POSITION = 3
 """Operating_Mode register value for position control."""
 
@@ -52,7 +49,9 @@ CONTROL_TABLE: dict[str, tuple[int, int]] = {
     "Profile_Acceleration": (108, 4),
     "Profile_Velocity": (112, 4),
     "Goal_Position": (116, 4),
+    "Present_PWM": (124, 2),
     "Present_Current": (126, 2),
+    "Present_Velocity": (128, 4),
     "Present_Position": (132, 4),
     "Present_Input_Voltage": (144, 2),
     "Present_Temperature": (146, 1),
@@ -60,7 +59,9 @@ CONTROL_TABLE: dict[str, tuple[int, int]] = {
 
 # Registers whose value is two's-complement signed over its byte width (subset of
 # the servo's encodings table for the registers we use).
-SIGNED_REGISTERS = frozenset({"Goal_Position", "Present_Position", "Present_Current"})
+SIGNED_REGISTERS = frozenset(
+    {"Goal_Position", "Present_Position", "Present_Current", "Present_Velocity", "Present_PWM"}
+)
 
 # Model number reported by ping(), per supported model key.
 MODEL_NUMBERS: dict[str, int] = {"xl330-m288": 1200, "xc330-m288": 1240}
@@ -227,7 +228,7 @@ class DynamixelBus:
             raise RuntimeError(f"Failed to set bus baud rate to {baudrate}.")
 
     def connect(self) -> None:
-        """Open the port, ping every expected motor, and set the packet timeout.
+        """Open the port and ping every expected motor.
 
         Raises:
             ConnectionError: The port could not be opened.
@@ -247,7 +248,6 @@ class DynamixelBus:
             if self._pending_baudrate is not None:
                 self.set_baudrate(self._pending_baudrate)
             self._handshake()
-            self.port_handler.setPacketTimeoutMillis(_DEFAULT_TIMEOUT_MS)
         except BaseException:
             self._close_port()
             raise

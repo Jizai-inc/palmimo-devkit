@@ -80,9 +80,9 @@ def _restore_disposition(signum: int, handler: object) -> None:
     restoration available.
 
     That matters more than a tidy-up usually would, because of where these
-    restores run. One is the ``finally`` of :func:`interrupt_on_signals`, which
-    on the wake-word agent wraps the park: an exception there escapes
-    :func:`park`. The other is inside :func:`stop_flag_on_signals`'s own signal
+    restores run. The ``finally`` of :func:`interrupt_on_signals` can enclose
+    :func:`park`, so an exception during restoration escapes its error handling.
+    The other restore is inside :func:`stop_flag_on_signals`'s signal
     handler, on the second-signal path -- it restores and then re-raises, so a
     ``TypeError`` there means the re-delivery never happens and the operator's
     way out of a wedged loop silently is not one.

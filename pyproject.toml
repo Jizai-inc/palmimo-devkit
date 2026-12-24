@@ -1,6 +1,6 @@
 [project]
 name = "palmimo-devkit-software"
-version = "0.1.5"
+version = "0.1.6"
 description = "Palmimo DevKit software utilities"
 authors = [{ name = "Jizai Inc.", email = "noreply@jizai.ai" }]
 license = "Apache-2.0"
@@ -77,17 +77,12 @@ version = "2.1.0"
 requires-dist = ["inflect", "nltk", "numpy"]
 
 [tool.uv.workspace]
-# Each example under examples/ is its own standalone uv project (its own
-# pyproject.toml and uv.lock, depending on palmimo-sdk from PyPI) rather than
-# a member of this workspace — see examples/README.md. This workspace holds
-# only the SDK core.
-#
 # `integrations/lerobot` is a workspace of its own and must stay one. No member
 # glob reaches it today; the exclude is here so that widening a glob later
 # cannot quietly swallow it. Making it a member would resolve `lerobot`, and with it
-# draccus -> pyyaml-include (GPLv3+), into this tree's uv.lock, which is the
-# closure the shipped image installs. tests/contracts/test_self_containment.py
-# records the same boundary from the other side.
+# draccus -> pyyaml-include (GPLv3+), into this tree's uv.lock, which must stay free
+# of lerobot. tests/contracts/test_self_containment.py records the same boundary
+# from the other side.
 members = ["packages/*"]
 exclude = ["integrations/lerobot"]
 
@@ -188,9 +183,7 @@ namespace_packages = true
 mypy_path = ["packages/palmimo_sdk"]
 # Suppress errors when a third-party library has no type stubs. Checked with
 # this OFF: the untyped set is a long tail, not a small/stable
-# one -- dynamixel_sdk, piper-plus, sherpa-onnx, mediapipe, etc., plus both
-# example agent packages, which don't ship their own py.typed yet. Kept as a
-# documented blind spot rather than an enumerated allowlist.
+# one, including dynamixel_sdk, piper-plus, and sherpa-onnx.
 ignore_missing_imports = true
 # Target directories
 files = [

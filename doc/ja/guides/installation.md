@@ -18,7 +18,7 @@ uv sync
 
 これにより、すべてのオプションの extra を含めて SDK がインストールされます。`uv sync` は `dev` 依存グループを含み、そのグループがすべての extra を要求するためです。共有マイクストリーム（`MicStream`）、GTCRN によるノイズ除去（`palmimo_sdk.audio`）、piper-plus TTS、頭部カメラ、MCP サーバーが含まれます。`--no-dev` を指定すると、コア（モーター制御）だけをインストールします。`palmimo_sdk` 自身の extras は、ワークスペースのルートでも同じ名前で指定できます（例: `uv sync --no-dev --extra voice`）。これは、 `palmimo_sdk` を単独のライブラリとして使う場合と同じです。
 
-`examples/` 以下のサンプル（ウェイクワードエージェント、コンパニオンエージェント、 `palmimo_teleop`）は、それぞれ独立した uv プロジェクトであり、このワークスペースのメンバーではありません。ここで `uv sync` を実行しても、サンプルの依存関係はインストールされません。インストールと実行の方法は [examples/README.md](../../../examples/README.md) を参照してください。
+公式アプリのインストール方法は [palmimo-apps](https://github.com/Jizai-inc/palmimo-apps) を参照してください。アプリの開発には [palmimo-app-template](https://github.com/Jizai-inc/palmimo-app-template) を使えます。
 
 ### このクローンの外で `palmimo_sdk` をライブラリとして使う
 
@@ -46,10 +46,16 @@ uv run python -m nltk.downloader \
   averaged_perceptron_tagger averaged_perceptron_tagger_eng cmudict
 ```
 
+NLTK は、他のアカウントが書き込めるディレクトリのデータを読み込みません。ダウンローダーもコピーも umask に従ってディレクトリを作るため、umask が `002` だとグループ書き込み可になります。コピーしたあと、ロボット上でディレクトリを所有者専用にしてください。
+
+```bash
+chmod -R go-w ~/.cache/palmimo/models/nltk_data
+```
+
 オフラインのマシンでは、ネットワークに接続されたマシンで音声を取得してディレクトリ全体をコピーするか、次のように明示的に事前取得してください。
 
 ```bash
-uv run piper --download-model ja_JP-tsukuyomi-chan-medium \
+uv run piper-plus --download-model ja_JP-tsukuyomi-chan-medium \
   --download-dir ~/.cache/palmimo/models/piper/ja_JP-tsukuyomi-chan-medium
 ```
 
@@ -86,8 +92,8 @@ uv run piper --download-model ja_JP-tsukuyomi-chan-medium \
 | エラー | 対処 |
 |--------|------|
 | `ModuleNotFoundError: dynamixel_sdk` | `uv sync` |
-| `ModuleNotFoundError: sounddevice` / `sherpa_onnx` | `uv sync`（サンプルの実行で発生したエラーなら、そのサンプル自身のディレクトリ内で実行）。`palmimo_sdk` を単独で使う場合は `uv sync --extra voice` |
-| `ModuleNotFoundError: cv2` / `mediapipe` | `uv sync`（サンプルの実行で発生したエラーなら、そのサンプル自身のディレクトリ内で実行）。`palmimo_sdk` を単独で使う場合は `uv sync --extra vision` |
+| `ModuleNotFoundError: sounddevice` / `sherpa_onnx` | `uv sync --extra voice` |
+| `ModuleNotFoundError: cv2` | `uv sync --extra vision` |
 | `RuntimeError: piper-plus is not installed` | `uv sync`。`palmimo-sdk[speech]` 経由で piper-plus をインストールします |
 | `RuntimeError: failed to download piper voice model ...` | 初回の音声ダウンロード時にネットワークに接続できませんでした。接続するか、上で説明した方法で音声ディレクトリをコピーしてください。 |
 | `RuntimeError: no audio player available` | `Speaker` は合成音声を `aplay`/`ffplay`（Linux）または `afplay`（macOS）で再生します。いずれかをインストールしてください（例: `sudo apt install alsa-utils`） |

@@ -3,7 +3,7 @@
 # Palmimo DevKit
 
 **Give AI agents a body.** Palmimo DevKit is a six-legged tabletop AI robot you drive
-with your own Python — open-source SDK, MCP server, and agent examples by
+with your own Python — open-source SDK and MCP server by
 [Jizai Inc.](https://jizai.ai/)
 
 [Website](https://palmimo.dev/en) · [Documentation](https://docs.palmimo.dev) · [Get a DevKit](https://palmimo.dev/en)
@@ -22,8 +22,8 @@ with your own Python — open-source SDK, MCP server, and agent examples by
 Palmimo is a customizable, general-purpose AI robot: a tabletop companion that meets
 your eyes, answers your voice, and speaks through expressions and gestures.
 **Palmimo DevKit** is its development kit — the robot arrives assembled and tested,
-and this repository is the software that runs it: a Python SDK, an MCP server and
-agent examples that turn LLM tool calls into robot actions, and the docs.
+and this repository provides the Python SDK, MCP server, and documentation.
+Browse official apps on [apps.palmimo.dev](https://apps.palmimo.dev).
 
 Under the hood, 18 leg servos walk it on a tripod gait, a servo neck aims a round
 face display, and a small expression engine gives it a face — all reachable from a
@@ -31,7 +31,7 @@ few lines of Python, with no robotics background required.
 
 The core idea: a single **motion engine** (pure gait + inverse kinematics, no I/O)
 drives the robot through interchangeable front-ends — the `palmimo_sdk` Python
-API and example agent apps — and every motion computes in dry-run, with no
+API and apps built on it — and every motion computes in dry-run, with no
 hardware attached, before it ever reaches a servo.
 
 ```
@@ -44,9 +44,7 @@ Palmimo.forward() → step() → MotionEngine computes → {servo_name: tick} �
 - **AI-agent ready** — `palmimo_sdk.agent` turns LLM tool calls into robot actions
   (walk, wave, look, set a face, speak, capture a frame), and the model behind it is
   swappable. `palmimo_sdk.mcp` serves the same tools over MCP to Claude Code,
-  OpenClaw, or any MCP client, and the example apps ship a wake-word agent and an
-  always-on companion agent — see [Examples](examples/README.md) and
-  [Serving over MCP](doc/guides/mcp-server.md).
+  OpenClaw, or any other MCP client. See [Serving over MCP](doc/guides/mcp-server.md).
 - **A few lines of Python** — `robot.wave()`, `robot.look(...)`, `robot.forward()`.
 - **18 built-in motions** — walking and turning (`forward`, `strafe_left/right`,
   `rotate_left/right`, `creep`), gestures (`wave`, `bow`, `clap`, ...), and
@@ -61,9 +59,8 @@ Palmimo.forward() → step() → MotionEngine computes → {servo_name: tick} �
   vocabulary (HAPPY, ANGRY, SAD, EXCITED, THINKING, SLEEPY, …) rendered on the
   face-display board over USB-CDC; the host decides the emotion, the board just draws it.
 - **Voice (optional)** — `piper-plus` TTS and shared mic-stream capture with
-  GTCRN noise removal (`palmimo_sdk.audio`), used by the example agent apps.
-- **Python API core** — `palmimo_sdk.Palmimo` drives one `MotionEngine`; example
-  agent apps (see [Examples](examples/README.md)) build on it as front-ends.
+  GTCRN noise removal (`palmimo_sdk.audio`).
+- **Python API core** — `palmimo_sdk.Palmimo` exposes one `MotionEngine` to apps.
 - **Dry-run first** — every motion computes without hardware, so you can explore
   the motion API with no robot attached. Most calls that need a servo bus, face
   display, or speaker are no-ops without one; the
@@ -97,8 +94,7 @@ specifications are on [palmimo.dev](https://palmimo.dev/en#specs).
 ## 🔓 What's open, and what ships
 
 - **Open now (Apache-2.0):** the `palmimo_sdk` Python SDK and drivers, the agent
-  layer and MCP server, the example agents and the OpenClaw connection kit, the
-  LeRobot plugins, the diagnostics, and these docs.
+  layer and MCP server, the LeRobot plugins, the diagnostics, and these docs.
 - **Opening progressively:** more of the development stack beyond the SDK, starting
   with the robot model for simulation and environments for robot learning. Watch
   [Discussions → Announcements](https://github.com/Jizai-inc/palmimo-devkit/discussions/categories/announcements)
@@ -208,7 +204,8 @@ The same pages, rendered: [docs.palmimo.dev](https://docs.palmimo.dev).
 | [Controlling motions](doc/guides/controlling-motions.md) | Driving the robot from your own Python |
 | [Serving over MCP](doc/guides/mcp-server.md) | Exposing the robot's tools to an MCP client |
 | [Adding a new motion](doc/guides/motion-development-guide.md) | The full checklist, engine to tests |
-| [Examples](examples/README.md) | The agent apps that ship in this workspace |
+| [palmimo-apps](https://github.com/Jizai-inc/palmimo-apps) | Source code for official apps |
+| [palmimo-app-template](https://github.com/Jizai-inc/palmimo-app-template) | Starter project for building an app |
 | [LeRobot integration](integrations/lerobot/README.md) | Robot and teleoperator plugins. A separate uv workspace on purpose: they depend on `lerobot`, and this tree's own resolution deliberately does not |
 | [Releasing](doc/guides/releasing.md) | Tagging a release and publishing the draft |
 
@@ -236,6 +233,14 @@ Contributors: see [CONTRIBUTING.md](CONTRIBUTING.md) for the checks CI runs and
 Licensed under the [Apache License 2.0](LICENSE), except the robot model
 `docs-site/public/models/palmimo.glb`, which is a display-only asset under
 [its own notice](docs-site/public/models/LICENSE).
+
+The default Japanese voice of `Speaker`, `ja_JP-tsukuyomi-chan-medium`, is
+downloaded on first use and is not covered by this license. It follows the
+Tsukuyomi-chan Corpus terms: free for commercial and non-commercial use, but
+publishing its synthesized speech (in a video, a stream, or any other public
+release) requires a credit notice. See
+[the notice in the installation guide](doc/guides/installation.md#license-notice-for-ja_jp-tsukuyomi-chan-medium)
+for the terms and the required wording.
 
 Hardware design files are not included at this time; any future hardware
 release will carry its own license.
