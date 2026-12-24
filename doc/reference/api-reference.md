@@ -836,12 +836,26 @@ pass `processors=[Denoiser()]` (GTCRN noise-only, mono) or `processors=[]`
 
 | Constructor arg | Default | Description |
 |------------------|---------|-------------|
-| `sample_rate` | 16000 | Capture rate in Hz |
-| `blocksize` | 512 | Samples per chunk read from the device |
+| `sample_rate` | 16000 | Rate in Hz that processors, subscribers, and `record()` receive |
+| `blocksize` | 512 | Samples per chunk at `sample_rate` |
+| `capture_rate` | `None` | Rate in Hz the device is opened at; `None` means `sample_rate`. See below |
 | `device_name_hint` | `None` | Case-insensitive substring match against input device names (e.g. `"ReSpeaker"`); `None` uses the default input device |
 | `device_key` | `"default"` | Identity used to coordinate with a `Microphone` sharing the same physical mic (see below) |
 | `input_stream_factory` | `None` | Test seam; `None` lazily builds a real `sounddevice.InputStream` |
 | `processors` | `None` | Chain of `AudioProcessor` each chunk is cascaded through before dispatch (WAV in/out, in order). `None` means "echo-cancel by default" — a fresh `EchoCanceller` is built at `open()`. Pass `processors=[]` for raw, unprocessed audio. A processor that raises has its chunk discarded (logged), not dispatched unprocessed. `open()` rejects (before touching the device) any processor whose `sample_rate` attribute disagrees with this stream's own `sample_rate`, or whose `capture_channels` (see `AudioProcessor` below) is declared by anything but the first processor in the chain |
+
+Some USB mics open only at their native rate. Set `capture_rate` to that rate
+and the stream is low-pass filtered and decimated to `sample_rate`, per channel,
+before the processors run:
+
+```python
+mic = MicStream(device_name_hint="USB PnP", capture_rate=48000, processors=[])
+```
+
+`capture_rate` must be a positive integer multiple of `sample_rate` (48000 or
+96000 for 16000; 44100 is not supported), otherwise the constructor raises
+`ValueError`. The rate is never probed: if the device rejects it, `open()`
+fails with an error naming the rate the device reports.
 
 With `processors` in play, a dispatched chunk's length no longer matches
 `blocksize` — a processor (e.g. `EchoCanceller` / `Denoiser`, which buffer

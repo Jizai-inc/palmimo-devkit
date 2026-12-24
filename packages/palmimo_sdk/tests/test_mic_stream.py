@@ -10,11 +10,13 @@ from __future__ import annotations
 
 import logging
 import queue
+import sys
 import threading
 import time
 import wave
 from collections.abc import Callable, Iterator
 from io import BytesIO
+from types import SimpleNamespace
 from typing import Any
 
 import numpy as np
@@ -923,6 +925,105 @@ def test_dispatched_chunk_is_read_only_on_the_processors_path() -> None:
         assert chunk.flags.writeable is False
     finally:
         ms.close()
+
+
+# ----------------------------------------------------------------------
+# capture_rate — the device runs at its own rate, consumers see sample_rate
+# ----------------------------------------------------------------------
+def _tone(hz: float, frames: int, rate: int) -> np.ndarray:
+    return np.rint(10000 * np.sin(2 * np.pi * hz * np.arange(frames) / rate)).astype(np.int16)
+
+
+def _resample_through_stream(blocks: list[np.ndarray], device_key: str) -> np.ndarray:
+    ms, stream, factory = _mic_stream(_HoldWhenDrainedStream, device_key=device_key, capture_rate=48000)
+    assert isinstance(stream, _HoldWhenDrainedStream)
+    sub = ms.subscribe(maxsize=len(blocks))
+    ms.open()
+    try:
+        assert (factory.calls[0]["samplerate"], factory.calls[0]["blocksize"]) == (48000, 1536)
+        for block in blocks:
+            stream.push_chunk(block)
+        expected = sum(len(block) for block in blocks) // 3
+        chunks: list[np.ndarray] = []
+        while sum(len(chunk) for chunk in chunks) < expected:
+            chunk = sub.get(timeout=2.0)
+            assert chunk is not None
+            chunks.append(chunk)
+        return np.concatenate(chunks)
+    finally:
+        stream.release()
+        ms.close()
+
+
+def test_capture_rate_resampling_matches_one_piece_when_blocks_are_irregular() -> None:
+    tone = _tone(1000, 4800, 48000)
+    blocks = np.split(tone, np.cumsum([1, 1537, 100, 2, 1000, 511]))
+
+    split = _resample_through_stream(blocks, "k-rs-split")
+    whole = _resample_through_stream([tone], "k-rs-whole")
+
+    assert len(split) == 1600
+    assert np.array_equal(split, whole)
+    spectrum = np.abs(np.fft.rfft(split[100:1380]))  # 1280 samples = 80 whole cycles
+    assert np.argmax(spectrum) * 16000 / 1280 == 1000
+
+
+@pytest.mark.parametrize("hz", [9000, 12000, 20000])
+def test_capture_rate_resampling_attenuates_content_above_output_nyquist(hz: int) -> None:
+    out = _resample_through_stream([_tone(hz, 4800, 48000)], "k-rs-alias")
+
+    assert np.abs(out[100:]).max() < 10  # under -60 dB of the 10000 input peak
+
+
+@pytest.mark.parametrize("capture_rate", [44100, 8000, 0, -16000])
+def test_constructor_rejects_capture_rate_when_not_a_multiple_of_sample_rate(capture_rate: int) -> None:
+    with pytest.raises(ValueError, match="integer multiple"):
+        MicStream(capture_rate=capture_rate)
+
+
+def test_capture_rate_equal_to_sample_rate_passes_audio_untouched() -> None:
+    ms, stream, factory = _mic_stream(device_key="k-rs-same", capture_rate=16000)
+    sub = ms.subscribe()
+    ms.open()
+    try:
+        block = np.arange(1, 513, dtype=np.int16)
+        stream.push_chunk(block)
+        chunk = _wait_for_chunk_value(sub, 1)
+        assert chunk is not None
+        assert np.array_equal(chunk, block)
+        assert (factory.calls[0]["samplerate"], factory.calls[0]["blocksize"]) == (16000, 512)
+    finally:
+        ms.close()
+
+
+def test_open_checks_processor_rate_against_sample_rate_when_capture_rate_differs() -> None:
+    proc = _ScaleProcessor(scale=1)
+    proc.sample_rate = 48000  # type: ignore[attr-defined]
+    ms, _stream, _factory = _mic_stream(device_key="k-rs-proc", capture_rate=48000, processors=[proc])
+
+    with pytest.raises(RuntimeError, match="configured for 16000 Hz"):
+        ms.open()
+
+
+def test_open_error_names_reported_rate_and_capture_rate_when_rate_is_invalid(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    error = Exception("Error opening InputStream: Invalid sample rate [PaErrorCode -9997]", -9997)
+
+    def input_stream(**_kwargs: object) -> None:
+        raise error
+
+    device = {"name": "USB PnP Audio Device", "default_samplerate": 48000.0}
+    fake_sd = SimpleNamespace(InputStream=input_stream, query_devices=lambda *_args: device)
+    monkeypatch.setitem(sys.modules, "sounddevice", fake_sd)
+    ms = MicStream(device_key="k-rs-invalid", processors=[])
+
+    with pytest.raises(RuntimeError, match=r"reports 48000 Hz\)\. Pass capture_rate=48000") as excinfo:
+        ms.open()
+
+    assert "'USB PnP Audio Device' at 16000 Hz" in str(excinfo.value)
+    assert excinfo.value.__cause__ is not None
+    assert excinfo.value.__cause__.__cause__ is error
 
 
 # ----------------------------------------------------------------------
