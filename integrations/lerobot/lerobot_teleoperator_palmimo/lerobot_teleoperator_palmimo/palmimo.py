@@ -374,10 +374,12 @@ class PalmimoTeleop(Teleoperator):
         # NECK_PITCH2_SIGN) instead of adding pitch2 on top of a full-range
         # pitch1, which drove the combined head angle 1.5x past a single-joint
         # walk at the default 0.5 share.
+        # A tick increase tips the chin DOWN (see MotionEngine.set_neck), so
+        # "up" walks the total below center, into the extended chin-up reach.
         if nk["neck_pitch_up"] in pressed:
-            self._neck_pitch_total = min(self._neck_pitch_total + self._neck_step, pitch_max_pos)
-        elif nk["neck_pitch_down"] in pressed:
             self._neck_pitch_total = max(self._neck_pitch_total - self._neck_step, pitch_min_pos)
+        elif nk["neck_pitch_down"] in pressed:
+            self._neck_pitch_total = min(self._neck_pitch_total + self._neck_step, pitch_max_pos)
         elif recenter:
             self._neck_pitch_total = self._step_toward_center(self._neck_pitch_total)
 
