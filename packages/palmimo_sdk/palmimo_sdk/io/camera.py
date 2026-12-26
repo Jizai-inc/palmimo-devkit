@@ -17,6 +17,14 @@ sensor and downscales every frame in software to fit within ``proc_width`` x
 head camera is mounted upside down, so frames are rotated by ``rotation``
 degrees (180 by default) to come out upright.
 
+Decoding a full-sensor JPEG only to shrink it is most of the cost of a frame,
+so :meth:`HeadCamera.read` asks the backend for the undecoded MJPG buffer and
+lets libjpeg scale while decoding, as far as the result still covers the output
+size. A camera or backend that does not deliver usable buffers gets the
+backend's own full-size decode instead; the output size is the same either way.
+``max_decode_hz`` additionally limits how many of the sensor's frames are
+decoded at all.
+
 Two independent lifecycles:
 
   - **cv2 device** — :meth:`open` (idempotent) / :meth:`read` (auto-opens) /
@@ -56,6 +64,7 @@ matching :class:`~palmimo_sdk.io.dynamixel.DynamixelDriver`.
 from __future__ import annotations
 
 import logging
+import math
 import threading
 import time
 from collections.abc import Callable
@@ -80,6 +89,10 @@ _ROTATIONS = (0, 90, 180, 270)
 _DRAIN_JOIN_TIMEOUT_S = 2.0
 _CLOSE_LOCK_TIMEOUT_S = 3.0
 
+# Undecodable raw buffers in a row before the backend decodes instead. One bad
+# buffer is an ordinary transfer glitch; a run of them means raw mode is unusable.
+_RAW_FAILURE_LIMIT = 3
+
 
 @dataclass(frozen=True)
 class HeadCameraConfig:
@@ -94,6 +107,12 @@ class HeadCameraConfig:
     the upside-down head mount (180). It is mount-dependent — verify the value
     against the camera's final mounted orientation, it is not a fixed property
     of the sensor.
+
+    ``max_decode_hz`` limits how often :meth:`HeadCamera.read` decodes. Frames
+    in between are dequeued and dropped, so the decoded one is still the
+    newest, but ``read`` blocks until the next decode is due and
+    :meth:`HeadCamera.add_consumer` callbacks fire no more often than that.
+    ``None`` decodes every frame.
     """
 
     device: int | str = 0
@@ -102,10 +121,13 @@ class HeadCameraConfig:
     proc_width: int = 1296
     proc_height: int = 972
     rotation: int = 180
+    max_decode_hz: float | None = None
 
     def __post_init__(self) -> None:
         if self.rotation not in _ROTATIONS:
             raise ValueError(f"rotation must be one of {_ROTATIONS}, got {self.rotation}")
+        if self.max_decode_hz is not None and not (math.isfinite(self.max_decode_hz) and self.max_decode_hz > 0):
+            raise ValueError(f"max_decode_hz must be a positive number or None, got {self.max_decode_hz}")
 
 
 class HeadCamera:
@@ -131,6 +153,10 @@ class HeadCamera:
         # drain thread's read() and a caller's close() can never touch the
         # capture object at the same time.
         self._cap_lock = threading.Lock()
+        # Per-open decode state, reset when the capture is released.
+        self._raw_mjpg: bool | None = None  # None until the first read negotiates it
+        self._raw_mjpg_failures = 0
+        self._next_decode_at = -math.inf
 
         # Background drain state (opt-in — see start_drain/stop_drain).
         self._latest_lock = threading.Lock()
@@ -192,6 +218,50 @@ class HeadCamera:
             self._reservation.release()
             self._reservation = None
         self._close_pending = False
+        self._raw_mjpg = None
+        self._raw_mjpg_failures = 0
+        self._next_decode_at = -math.inf
+
+    def _select_raw_mjpg_locked(self, cap: cv2.VideoCapture) -> bool:
+        """Return whether *cap* hands out undecoded MJPG buffers, negotiating it once per open."""
+        import cv2
+
+        if self._raw_mjpg is None:
+            self._raw_mjpg = int(cap.get(cv2.CAP_PROP_FOURCC)) == cv2.VideoWriter.fourcc(*"MJPG") and bool(
+                cap.set(cv2.CAP_PROP_CONVERT_RGB, 0)
+            )
+        elif self._raw_mjpg and self._raw_mjpg_failures >= _RAW_FAILURE_LIMIT:
+            self._log.warning(
+                "HeadCamera: %d MJPG buffers in a row could not be decoded; using the backend's decoder",
+                self._raw_mjpg_failures,
+            )
+            self._leave_raw_mjpg_locked(cap)
+        return bool(self._raw_mjpg)
+
+    def _leave_raw_mjpg_locked(self, cap: cv2.VideoCapture) -> None:
+        import cv2
+
+        cap.set(cv2.CAP_PROP_CONVERT_RGB, 1)
+        self._raw_mjpg = False
+
+    def _grab_due_locked(self, cap: cv2.VideoCapture) -> bool:
+        """Dequeue frames until one is due for decoding; False on a failed grab or a pending close."""
+        while cap.grab():
+            if self.config.max_decode_hz is None:
+                return True
+            now = time.monotonic()
+            if now >= self._next_decode_at:
+                # Advance from the previous due time, not from now: sensor frames
+                # rarely land on it, and restarting from each would settle well
+                # below the configured rate. After a longer gap, start over
+                # rather than decode a burst to catch up.
+                interval = 1.0 / self.config.max_decode_hz
+                due = self._next_decode_at + interval
+                self._next_decode_at = due if due > now else now + interval
+                return True
+            if self._close_pending:
+                return False
+        return False
 
     def read(self) -> tuple[bool, Any]:
         """Grab one frame, downscaled to fit the processing size and rotated upright.
@@ -201,9 +271,12 @@ class HeadCamera:
         the device is reported the same way rather than propagating, except for
         reservation errors, which always propagate.
 
-        The open + grab happen under ``_cap_lock``; the downscale/rotate run
-        afterwards so the lock is only held for the actual device I/O (see
-        module docstring for why this matters for :meth:`close`).
+        With ``max_decode_hz`` set, blocks until a decode is due.
+
+        The open + grab happen under ``_cap_lock``; decoding a raw buffer and
+        the downscale/rotate run afterwards so the lock is only held for the
+        actual device I/O (see module docstring for why this matters for
+        :meth:`close`).
         """
         import cv2
 
@@ -214,14 +287,30 @@ class HeadCamera:
                 raise
             except RuntimeError:
                 return False, None
-            assert self._cap is not None  # _open_locked sets it (or raised, handled above)
+            cap = self._cap
+            assert cap is not None  # _open_locked sets it (or raised, handled above)
             try:
-                ok, frame = self._cap.read()
+                raw = self._select_raw_mjpg_locked(cap)
+                if not self._grab_due_locked(cap):
+                    return False, None
+                frame: Any
+                ok, frame = cap.retrieve()
+                if raw and ok and frame is not None and frame.ndim == 3 and frame.shape[2] == 3:
+                    # The backend accepted the request but decoded anyway.
+                    self._leave_raw_mjpg_locked(cap)
+                    raw = False
+                delivered = (int(cap.get(cv2.CAP_PROP_FRAME_WIDTH)), int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT)))
             finally:
                 if self._close_pending:
                     self._release_capture_locked()
         if not ok or frame is None:
             return False, None
+        if raw:
+            frame = _decode_mjpg(cv2, frame, delivered, (self.config.proc_width, self.config.proc_height))
+            if frame is None:
+                self._raw_mjpg_failures += 1
+                return False, None
+            self._raw_mjpg_failures = 0
         size = _fit_within(frame.shape[1], frame.shape[0], self.config.proc_width, self.config.proc_height)
         # None when the backend ignored our request and already returned small.
         if size is not None:
@@ -391,6 +480,37 @@ def _fit_within(width: int, height: int, max_width: int, max_height: int) -> tup
         return None
     scale = min(max_width / width, max_height / height)
     return max(1, round(width * scale)), max(1, round(height * scale))
+
+
+def _decode_mjpg(cv2: Any, buffer: Any, delivered: tuple[int, int], box: tuple[int, int]) -> Any | None:
+    """Decode one MJPG buffer, scaled down as far as the frame fitted into *box* allows.
+
+    *delivered* is the capture size the backend reports. A frame that turns out
+    to have another size is decoded in full. ``None`` when the buffer is empty
+    or not decodable.
+    """
+    if buffer.size == 0:  # cv2.imdecode raises on it
+        return None
+    data = buffer.reshape(-1)
+    width, height = delivered
+    target = _fit_within(width, height, *box)
+    try:
+        if target is not None:
+            for divisor, flag in (
+                (8, cv2.IMREAD_REDUCED_COLOR_8),
+                (4, cv2.IMREAD_REDUCED_COLOR_4),
+                (2, cv2.IMREAD_REDUCED_COLOR_2),
+            ):
+                reduced = math.ceil(width / divisor), math.ceil(height / divisor)
+                if reduced[0] < target[0] or reduced[1] < target[1]:
+                    continue
+                frame = cv2.imdecode(data, flag)
+                if frame is None or (frame.shape[1], frame.shape[0]) != reduced:
+                    break
+                return frame if reduced == target else cv2.resize(frame, target, interpolation=cv2.INTER_AREA)
+        return cv2.imdecode(data, cv2.IMREAD_COLOR)
+    except cv2.error:
+        return None
 
 
 def _rotate_code(cv2: Any, rotation: int) -> int:

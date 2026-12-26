@@ -68,7 +68,7 @@ def backend_factory(monkeypatch: pytest.MonkeyPatch) -> Callable[[str], Any]:
         if resource == "camera":
             cap = MagicMock()
             cap.isOpened.return_value = True
-            cap.read.return_value = (False, None)
+            cap.grab.return_value = False
             monkeypatch.setattr(cv2, "VideoCapture", lambda _: cap)
             return HeadCamera()
         if resource == "display":
@@ -135,7 +135,8 @@ def test_camera_latest_retries_after_external_holder_releases(
 
     camera = backend_factory("camera")
     cap = cast("Any", cv2.VideoCapture(0))
-    cap.read.return_value = (True, np.zeros((4, 4, 3), dtype=np.uint8))
+    cap.grab.return_value = True
+    cap.retrieve.return_value = (True, np.zeros((4, 4, 3), dtype=np.uint8))
     try:
         with holder("camera", directory), pytest.raises(ResourceBusyError):
             camera.latest(timeout=1)
@@ -293,12 +294,12 @@ def test_camera_close_timeout_holds_reservation_until_read_finishes(
     cap = MagicMock()
     cap.isOpened.return_value = True
 
-    def read() -> tuple[bool, None]:
+    def grab() -> bool:
         entered.set()
         assert release.wait(5)
-        return False, None
+        return False
 
-    cap.read.side_effect = read
+    cap.grab.side_effect = grab
     monkeypatch.setattr(cv2, "VideoCapture", lambda _: cap)
     monkeypatch.setattr(camera_module, "_CLOSE_LOCK_TIMEOUT_S", 0.01)
     camera = HeadCamera()

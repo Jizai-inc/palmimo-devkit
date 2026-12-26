@@ -543,6 +543,11 @@ can therefore be smaller than the box on one side (e.g. `proc_width=640,
 proc_height=360` on the default 4:3 capture gives 480x360); a caller that needs
 a fixed input size, such as a model input, resizes the frame itself.
 
+Each frame the sensor sends is decoded by default. If your readers need fewer,
+`HeadCameraConfig(max_decode_hz=15)` drops the frames in between undecoded,
+which lowers the CPU load of the background drain. `read()` then blocks until
+the next decode is due, and `add_consumer` callbacks fire at most that often.
+
 Servo incident capture is enabled by default when a driver is attached. See
 [Servo Flight Recorder](#servo-flight-recorder) for the `flight_recorder` and
 `incident_dir` constructor options.
