@@ -444,6 +444,33 @@ with stream.stream() as chunks:
 
 **`device_key`:** `MicStream` と `Microphone` は、同じ `device_key` 文字列を共有して 1 つの物理マイクで協調します。`MicStream` が開いているとき、同じキーの `Microphone.record()` は外部コマンドを実行せず、そのストリームへ委譲します（両者が同時にデバイスを保持することはできません）。これは同一プロセス内の規約で、デバイスの同一性を解決するものではありません。ALSA デバイス文字列と sounddevice のデバイス名 / インデックスは機械的に照合できないため、同じハードウェアでも、キーが違えば常に別のマイクとして扱います。
 
+## ハードウェア音量
+
+`find_mixer` は、オーディオカード自体の音量を設定し、読み取ります。カードは `Speaker` や `Microphone` と同じ名前のヒントで指定します。USB デバイスが小さすぎる音量で起動する場合に使います。TTS エンジンの `volume` オプションはソフトウェアでサンプルを拡大縮小するだけなので、カード側で下がっている音量は補えません。
+
+```python
+from palmimo_sdk import MixerError, find_mixer
+
+try:
+    find_mixer("USB Composite", kind="playback").set_percent(80)
+    level = find_mixer("USB PnP", kind="capture").get_percent()
+except MixerError as exc:
+    print(f"carrying on at the current level: {exc}")
+```
+
+| API | 契約 |
+|---|---|
+| `find_mixer(hint, *, kind) -> AlsaMixer` | カードと音量コントロールを探します。音量は変更しません。`kind` は `"playback"` か `"capture"` です。呼び出すたびにカードを名前で探すため、抜き差しした後はもう一度呼んでください。 |
+| `mixer.set_percent(percent)` | `mixer.controls` のすべてのコントロールを、生の値の範囲に対する割合（0〜100）に設定します。`amixer` のデフォルトの尺度です。ミュートは解除しません。0〜100 の範囲外では `ValueError` を送出します。 |
+| `mixer.get_percent() -> int` | カードが現在報告する音量です。コントロールやチャンネルによって異なる場合は、最も低い値を返します。カードは自身の刻みに丸めるため、設定した値とわずかに異なることがあります。 |
+| `mixer.card` / `mixer.kind` / `mixer.controls` | ALSA のカード ID、方向、`set_percent` が設定するコントロールです。 |
+| `supports_volume(hint, *, kind) -> bool` | `find_mixer` が成功するかどうかを返します。 |
+| `MixerError` | `RuntimeError` の派生クラスです。ヒントがない、一致するカードがない、その方向の音量コントロールがない、`amixer` がない・失敗する・タイムアウトする、または Linux 以外のプラットフォームの場合に送出します。ハードウェア音量のないカードは珍しくないため、このエラーを想定してください。 |
+
+コントロールは製品名やコントロール名ではなく、カードが報告する機能から選びます。再生では、録音もできるコントロールを除外します。USB デバイスでは、これは通常マイクの音をスピーカーから流す経路で、上げるとハウリングが起きることがあるためです。
+
+SDK は `set_percent` を呼ばない限り音量を変更しません。`Speaker`、`Microphone`、`MicStream` を開いても音量はそのままです。音量の保存と起動時の再設定はアプリ側で行います。`amixer` は `alsa-utils` パッケージに含まれています。
+
 ## palmimo_sdk.audio
 
 `palmimo_sdk.audio` は、`io` と並ぶ純粋なサンプル処理層です。`io` はハードウェアのリソースを所有して生のバイト列 / 配列を返し、`audio` はそれらのサンプルを変換するだけです。 `sounddevice`、外部コマンドの実行、デバイスハンドルは使いません。 sherpa-onnx の GTCRN ノイズ除去モデル（>=1.13.0）と、DTLN-AEC のエコー除去モデルのペア（`ai-edge-litert` 経由）をラップします。どちらも `palmimo-sdk[voice]` extra に含まれ、構築時に遅延インポートします。
