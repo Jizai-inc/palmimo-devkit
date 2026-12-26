@@ -203,6 +203,20 @@ def test_read_telemetry_converts_signed_register_bytes_to_physical_units(directi
     assert (reader.start_address, reader.data_length) == (124, 23)
 
 
+@pytest.mark.parametrize("position_trajectory", [-70_000, 0, 70_000])
+def test_read_telemetry_returns_position_trajectory_as_signed_ticks(position_trajectory: int) -> None:
+    from palmimo_sdk.io.dynamixel import DynamixelDriver
+
+    answer = [0] * 23
+    answer[16:20] = list(position_trajectory.to_bytes(4, "little", signed=True))
+    driver = DynamixelDriver()
+    driver._bus = make_bus(FakeSyncReader({MOTORS["leg_1_yaw"]: answer}), MOTORS)
+
+    telemetry = driver.read_telemetry(["leg_1_yaw"])
+
+    assert telemetry.position_trajectory == {"leg_1_yaw": position_trajectory}
+
+
 def test_sync_read_span_reads_every_motor_that_answers() -> None:
     answer = build_buffer(current=812, decivolts=47, celsius=41)
     bus = make_bus(FakeSyncReader({1: answer, 2: answer, 3: answer}), MOTORS)

@@ -1560,12 +1560,14 @@ this instead of `read_positions()`. Optional capability; the default raises
 
 `ServoDriver.read_telemetry(motors=None)` returns a `ServoTelemetry` of
 `current` (raw signed), `voltage` (V), `temperature` (°C), `position` (raw
-tick), `velocity` (signed deg/s in the servo's rotation direction), and `pwm`
-(signed output %, −100 to 100) in one sweep, with the same `silent` / `unreached`
-bookkeeping. The driver converts velocity and PWM to physical units; their
-mappings default to empty for backends that do not supply them. Motors that
-did not answer are omitted from every mapping. The
-[Rail Undervoltage Guard](#rail-undervoltage-guard) reads `voltage`.
+tick), `velocity` (signed deg/s in the servo's rotation direction), `pwm`
+(signed output %, −100 to 100), and `position_trajectory` (the servo's current
+motion-profile target in raw signed ticks) in one sweep, with the same
+`silent` / `unreached` bookkeeping. The driver converts velocity and PWM to
+physical units. The velocity, PWM, and trajectory mappings default to empty for
+backends that do not supply them. Motors that did not answer are omitted from
+every mapping. The [Rail Undervoltage Guard](#rail-undervoltage-guard) reads
+`voltage`.
 `ServoDriver.set_torque_enabled(enabled, motors=None)` switches torque on the
 named motors (every motor when `None`). Both are optional capabilities; the
 defaults raise `NotImplementedError`.
