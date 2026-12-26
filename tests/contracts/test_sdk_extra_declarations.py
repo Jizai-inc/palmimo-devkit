@@ -125,7 +125,7 @@ SYMBOL_EXTRAS: dict[str, frozenset[str]] = {
     "palmimo_sdk:MicrophoneConfig": frozenset({"voice"}),
     "palmimo_sdk:Subscription": frozenset({"voice"}),
     # -- [speech]: Speaker and its default piper-plus engine. TtsEngine /
-    # TtsVoice are the plug-in interface (stdlib only), and OpenAiEngine talks
+    # TtsVoice / StreamingTtsVoice are the plug-in interface (stdlib only), and OpenAiEngine talks
     # to the API over urllib -- see its _scaled() for why its numpy use is
     # deliberately not an extra.
     "palmimo_sdk:PiperEngine": frozenset({"speech"}),
@@ -133,6 +133,7 @@ SYMBOL_EXTRAS: dict[str, frozenset[str]] = {
     "palmimo_sdk:SpeakerConfig": frozenset({"speech"}),
     "palmimo_sdk:SpeechHandle": frozenset({"speech"}),
     "palmimo_sdk:OpenAiEngine": _NO_EXTRA,
+    "palmimo_sdk:StreamingTtsVoice": _NO_EXTRA,
     "palmimo_sdk:TtsEngine": _NO_EXTRA,
     "palmimo_sdk:TtsVoice": _NO_EXTRA,
     # -- The facade, the gait/IK core, and the I/O abstraction: pure

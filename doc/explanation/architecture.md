@@ -201,7 +201,7 @@ packages/
       io/mic_stream.py                  # MicStream — shared streaming mic capture (background thread, fan-out to subscribers)
       io/_mic_registry.py               # Process-local device_key registry coordinating Microphone <-> MicStream ownership
       io/speaker.py                     # Speaker — non-blocking TTS orchestration (queue/worker/barge-in), delegates synthesis to a TtsEngine
-      io/tts/base.py                    # TtsEngine ABC / TtsVoice protocol — the synthesis-engine boundary
+      io/tts/base.py                    # TtsEngine ABC / TtsVoice + StreamingTtsVoice protocols — the synthesis-engine boundary
       io/tts/piper.py                   # PiperEngine — the default TtsEngine, over piper-plus (MIT)
       io/display.py                     # FaceDisplay — host-side client for the RP2350 face display (USB-CDC)
       audio/denoise.py                  # SpeechDenoiser / StreamingDenoiser — GTCRN (sherpa-onnx) noise removal, pure sample transforms

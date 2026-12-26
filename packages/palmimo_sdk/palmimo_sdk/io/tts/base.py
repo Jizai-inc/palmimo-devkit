@@ -15,7 +15,8 @@ from __future__ import annotations
 
 import wave
 from abc import ABC, abstractmethod
-from typing import Protocol
+from collections.abc import Iterator
+from typing import Protocol, runtime_checkable
 
 
 class TtsVoice(Protocol):
@@ -35,6 +36,44 @@ class TtsVoice(Protocol):
             wav_file (wave.Wave_write): An open WAV writer; the implementation
                 sets its format (channels/sample width/frame rate) before
                 writing frames.
+        """
+        ...
+
+
+@runtime_checkable
+class StreamingTtsVoice(TtsVoice, Protocol):
+    """A voice that can hand over an utterance's audio while it is still being produced.
+
+    :class:`~palmimo_sdk.io.speaker.Speaker` pipes :meth:`stream_pcm` straight
+    into the player when the player can read from a pipe, and falls back to
+    :meth:`~TtsVoice.synthesize` when it cannot, so both must work.
+    """
+
+    @property
+    def stream_sample_rate(self) -> int:
+        """Sample rate in Hz of the audio :meth:`stream_pcm` yields."""
+        ...
+
+    @property
+    def supports_concurrent_calls(self) -> bool:
+        """Whether a call may start while an earlier one is still running.
+
+        An interrupted call is abandoned, not killed, so it can outlive its
+        utterance. ``True`` lets the next utterance start regardless, which
+        suits a voice that sends an independent request per call. A voice
+        with shared state, such as an in-process model, must return ``False``.
+        """
+        ...
+
+    def stream_pcm(self, text: str) -> Iterator[bytes]:
+        """Yield *text* as mono signed 16-bit little-endian PCM, as it arrives.
+
+        Chunks may be any length and need not end on a sample boundary. When
+        the returned iterator holds a resource such as an HTTP response, it
+        must have a ``close()`` that releases it, as a generator does.
+
+        Args:
+            text (str): The utterance to speak.
         """
         ...
 

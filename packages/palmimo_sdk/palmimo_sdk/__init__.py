@@ -42,7 +42,8 @@ for a complete, self-contained clip (e.g. :class:`Microphone`'s recordings).
 :class:`TtsEngine` to ``Speaker(engine=...)`` to swap backends —
 :class:`OpenAiEngine` is the other one built in.
 :class:`TtsVoice` is the per-utterance handle an engine's ``load_voice``
-returns.
+returns, and :class:`StreamingTtsVoice` one that starts speaking before its
+synthesis has finished.
 
 :func:`find_servo_port` auto-detects the servo bus's serial port (its
 USB-to-servo bridge) without hard-coding platform-specific paths;
@@ -81,6 +82,7 @@ from .io import (
     Speaker,
     SpeakerConfig,
     SpeechHandle,
+    StreamingTtsVoice,
     Subscription,
     TtsEngine,
     TtsVoice,
@@ -167,6 +169,7 @@ __all__ = [
     "Speaker",
     "SpeakerConfig",
     "SpeechHandle",
+    "StreamingTtsVoice",
     "Subscription",
     "TtsEngine",
     "TtsVoice",

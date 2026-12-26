@@ -8,7 +8,7 @@ default, constructed for callers that don't inject their own engine).
 :class:`OpenAiEngine` synthesizes off the robot, trading a network dependency
 for speed and clarity a Pi cannot reach locally."""
 
-from .base import TtsEngine, TtsVoice
+from .base import StreamingTtsVoice, TtsEngine, TtsVoice
 from .openai import OpenAiEngine
 from .piper import PiperEngine
 
@@ -16,6 +16,7 @@ from .piper import PiperEngine
 __all__ = [
     "OpenAiEngine",
     "PiperEngine",
+    "StreamingTtsVoice",
     "TtsEngine",
     "TtsVoice",
 ]
