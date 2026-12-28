@@ -128,18 +128,22 @@ _WAKE_FULL_GAIN = 900
 
 # Neck unhook before wake's glide. A limp head can rest with its shade caught
 # on the torso plate edge; gliding every joint at once pushes the head into
-# the edge until neck_pitch1 latches Overload. Calibrated by freeing wedged
-# heads by hand, torque off, and recording the neck: neck_pitch2 goes forward
-# first (+80 from a shallow wedge, +420 from a deep one) while neck_pitch1
-# holds, then both fall together. The servo trails its goal by 0.5-1 s under
-# that load, so the push waits on the read position rather than a clock.
+# the edge until neck_pitch1 latches Overload. neck_pitch2 tips the chin up
+# first (lower ticks) while neck_pitch1 holds, as a hand frees the head; chin
+# down presses the shade into the edge instead. The servo trails its goal
+# under the head's weight, so the tilt waits on the read position.
 _NECK_UNHOOK_MIN_DROOP = 200  # neck_pitch1 ticks below its target that count as drooping
-_NECK_UNHOOK_TICKS = 400  # neck_pitch2 goal ahead of its start that pushes the head forward
-_NECK_UNHOOK_CLEAR = 250  # neck_pitch2 rise, as read, at which the shade is off the edge
+_NECK_UNHOOK_TICKS = 330  # neck_pitch2 goal ahead of its start that tips the chin up
+_NECK_UNHOOK_CLEAR = 190  # neck_pitch2 travel, as read, at which the lift may start
 _NECK_UNHOOK_S = 1.5
-_NECK_UNHOOK_TIMEOUT_S = 3.0  # from the start of the push until neck_pitch2 must have cleared
-_NECK_LIFT_S = 1.6
-_NECK_LIFT_HOLD_S = 0.2  # hold at the target before judging whether the head cleared
+_NECK_UNHOOK_TIMEOUT_S = 3.0  # longest tilt before the lift starts
+_NECK_LIFT_S = 2.2
+_NECK_LIFT_CHIN_UP = 100  # neck_pitch2 ticks held back until the leg glide, so friction settles it from one side
+_NECK_LIFT_HOLD_S = 0.2  # least time held at the target
+_NECK_LIFT_TIMEOUT_S = 2.0  # longest hold at the target while neck_pitch1 catches up
+_NECK_TILT_STALL_S = 0.8  # counted from the end of the tilt's ramp; straining on a caught head latches Overload
+_NECK_STALL_S = 1.5  # longer than the servo's lag under the head plus the ramp's slow start
+_NECK_STALL_TICKS = 5  # least progress toward the goal within a stall window that counts as moving
 _NECK_UNHOOK_GUARD_FRAMES = 6  # frames between hardware-error reads (~10 Hz at 60 fps)
 
 # Official wave per-axis servo tuning. Applied
@@ -446,6 +450,35 @@ class _NeckLatchWatch:
         for name, bits in errors.items():
             self._baseline.setdefault(name, bits)
         return {name: bits for name, bits in errors.items() if bits & ~self._baseline[name]}
+
+
+class _StallWatch:
+    """Report a joint that has stopped closing on its goal while still short of it."""
+
+    def __init__(self, goal: int, frames: int, near: int) -> None:
+        """
+        Args:
+            goal: Tick the joint is driven toward.
+            frames: Frames without progress after which the joint counts as stalled.
+            near: Distance from *goal*, in ticks, within which the joint never counts as stalled.
+        """
+        self._goal = goal
+        self._frames = frames
+        self._near = near
+        self._best: int | None = None
+        self._idle = 0
+
+    def stalled(self, at: int | None) -> bool:
+        """Record the read position *at* (``None`` when unread) and say whether the joint stalled."""
+        if at is None:
+            return False
+        gap = abs(self._goal - at)
+        if gap <= self._near or self._best is None or gap < self._best - _NECK_STALL_TICKS:
+            self._best = gap
+            self._idle = 0
+            return False
+        self._idle += 1
+        return self._idle >= self._frames
 
 
 def _eased_fractions(seconds: float, fps: float) -> list[float]:
@@ -1108,12 +1141,13 @@ class Palmimo:
         its target, its shade may be caught on the torso plate edge, and
         gliding every joint together would push it into the edge until the
         neck latches Overload. The neck then rises first and alone, the legs
-        held where they lie at *start_gain*: ``neck_pitch2`` pushes the head
-        forward until it reads clear of the edge, then the neck glides straight
-        to its targets. This adds about 3-4 s before the glide. If
-        ``neck_pitch2`` cannot get forward, or ``neck_pitch1`` still droops
-        past ``_NECK_UNHOOK_MIN_DROOP`` after the lift, the head did not clear
-        the plate, and the wake stops before the legs rise.
+        held where they lie at *start_gain*: ``neck_pitch2`` tips the chin
+        up off the edge until it has travelled far enough or stops, then the
+        neck glides to its targets. This adds about 4-6 s before the glide. If
+        ``neck_pitch1`` stalls short of its target during that lift, or has not
+        come within ``_NECK_UNHOOK_MIN_DROOP`` of it ``_NECK_LIFT_TIMEOUT_S``
+        into the hold, the head did not clear the plate, and the wake stops
+        before the legs rise.
 
         Falls back to a plain glide if the driver can't ramp gain, and to a single
         neutral command if it can't sense position.
@@ -1124,15 +1158,15 @@ class Palmimo:
                 driver has not been written to -- not even a gain -- because
                 gliding from a guessed pose would snap those joints.
             WakeAbortedError: If a neck servo latches a new hardware error
-                while the neck rises first, or the head is still caught after
-                it. Every goal has been rewritten to
+                while the neck rises first, or the head stays caught through
+                that lift. Every goal has been rewritten to
                 the pose read at that moment, and the legs have not risen.
 
         Writes the driver directly, without going through :meth:`step` --
         outside the neck thermal guard's reach (see :attr:`neck_lock_active`).
         That is safe here: the guard exists to stop the neck being commanded
         to a held-out pose while hot, and this glide moves the neck toward
-        center, apart from the brief forward push that unhooks it.
+        center, apart from the brief chin-up tilt that unhooks it.
         """
         driver = self._driver
         if driver is None or not driver.is_connected:
@@ -1196,25 +1230,29 @@ class Palmimo:
         return current["neck_pitch1"] - targets["neck_pitch1"] > _NECK_UNHOOK_MIN_DROOP
 
     def _unhook_neck(self, driver: ServoDriver, current: dict[str, int], targets: dict[str, int]) -> dict[str, int]:
-        """Lift the neck alone while the legs hold, then check that the head cleared the plate.
+        """Lift the neck alone while the legs hold, stopping if the head turns out to be caught.
 
-        1. Push ``neck_pitch2`` forward, ``neck_pitch1`` held, until it reads
-           ``_NECK_UNHOOK_CLEAR`` ticks past its start: the shade is then off the edge.
-        2. Glide the neck straight from there to its targets, and hold.
+        1. Tip the chin up with ``neck_pitch2``, ``neck_pitch1`` held, until it reads
+           ``_NECK_UNHOOK_CLEAR`` ticks past its start, stalls, or
+           ``_NECK_UNHOOK_TIMEOUT_S`` passes. Stalling short of that is no
+           fault; a head that never moves is caught.
+        2. Glide the neck to its targets, the chin still ``_NECK_LIFT_CHIN_UP``
+           ticks up, then hold until ``neck_pitch1`` reads within
+           ``_NECK_UNHOOK_MIN_DROOP`` of its target.
 
         Returns:
-            dict[str, int]: *current* with the neck at its targets, the pose
-            the leg glide then starts from.
+            dict[str, int]: *current* with the neck where the lift left its
+            goals, the pose the closing glide then starts from and levels.
 
         Raises:
             WakeAbortedError: A neck servo latched a new hardware error,
-                ``neck_pitch2`` did not get forward within
-                ``_NECK_UNHOOK_TIMEOUT_S``, or ``neck_pitch1`` still droops
-                after the lift.
+                ``neck_pitch2`` did not move during the tilt, ``neck_pitch1`` stalled
+                short of its target during the lift, or it was still short of it ``_NECK_LIFT_TIMEOUT_S`` into the hold.
         """
         watch = _NeckLatchWatch(driver)
         last = dict(current)
         frames = 0
+        stall_frames = max(1, round(_NECK_STALL_S * self._fps))
 
         def write(neck: dict[str, int]) -> None:
             nonlocal frames
@@ -1226,37 +1264,69 @@ class Palmimo:
             last.update(frame)
             time.sleep(1.0 / self._fps)
 
+        def read(name: str) -> int | None:
+            pose = self._read_pose(driver, (name,))
+            return None if pose is None else pose.positions.get(name)
+
         start = {name: current[name] for name in _NECK_MOTORS}
-        forward = min(SAFE_MAX_TICK, start["neck_pitch2"] + _NECK_UNHOOK_TICKS)
-        unhooked = {**start, "neck_pitch2": forward}
+        chin_up = max(SAFE_MIN_TICK, start["neck_pitch2"] - _NECK_UNHOOK_TICKS)
+        unhooked = {**start, "neck_pitch2": chin_up}
         goal = {name: targets[name] for name in _NECK_MOTORS}
-        cleared_at = min(forward, start["neck_pitch2"] + _NECK_UNHOOK_CLEAR)
+        goal["neck_pitch2"] -= _NECK_LIFT_CHIN_UP
+        cleared_at = max(chin_up, start["neck_pitch2"] - _NECK_UNHOOK_CLEAR)
+        tilt_stall_frames = max(1, round(_NECK_TILT_STALL_S * self._fps))
+        tilt = _StallWatch(chin_up, tilt_stall_frames, near=cleared_at - chin_up)
         fractions = _eased_fractions(_NECK_UNHOOK_S, self._fps)
         for frame in range(max(len(fractions), round(_NECK_UNHOOK_TIMEOUT_S * self._fps)) + 1):
             f = fractions[frame] if frame < len(fractions) else 1.0
             write({name: round(start[name] + (unhooked[name] - start[name]) * f) for name in start})
-            pose = self._read_pose(driver, ("neck_pitch2",))
-            at = None if pose is None else pose.positions.get("neck_pitch2")
-            if at is not None and at >= cleared_at:
+            at = read("neck_pitch2")
+            if at is not None and at <= cleared_at:
                 break
-        else:
+            if frame >= len(fractions) and tilt.stalled(at):
+                break
+        if at is not None and start["neck_pitch2"] - at <= _NECK_STALL_TICKS:
             self._abort_unhook(
                 driver,
                 last,
                 WakeAbortedError(
-                    f"wake() stopped lifting the head: neck_pitch2 got only to {at}"
-                    f" (needed {cleared_at}) while pushing the head off the torso plate."
+                    f"wake() stopped lifting the head: neck_pitch2 did not move from {at}"
+                    " while tipping the chin up off the torso plate, so the head is caught."
                     " Free it by hand, then retry."
                 ),
             )
+        # A cleared chin keeps its goal, so it moves on into the lift; a stalled one lifts from where
+        # it got to, so a goal it could not reach stops straining it.
+        if at is not None:
+            unhooked["neck_pitch2"] = last["neck_pitch2"] if at <= cleared_at else at
+        lift = _StallWatch(goal["neck_pitch1"], stall_frames, near=_NECK_UNHOOK_MIN_DROOP)
+
+        def lift_to(neck: dict[str, int]) -> int | None:
+            write(neck)
+            reached = read("neck_pitch1")
+            if lift.stalled(reached):
+                self._abort_unhook(
+                    driver,
+                    last,
+                    WakeAbortedError(
+                        f"wake() stopped lifting the head: neck_pitch1 stopped at {reached}"
+                        f" (target {goal['neck_pitch1']}) while the neck rose, so the head is"
+                        " likely caught on the torso plate. Free it by hand, then retry."
+                    ),
+                )
+            return reached
+
         for f in _eased_fractions(_NECK_LIFT_S, self._fps):
-            write({name: round(unhooked[name] + (goal[name] - unhooked[name]) * f) for name in start})
-        for _ in range(max(1, round(_NECK_LIFT_HOLD_S * self._fps))):
-            write(goal)
-        self._abort_unhook_on_latch(driver, watch, last)
-        pose = self._read_pose(driver, _NECK_MOTORS)
-        reached = None if pose is None else pose.positions.get("neck_pitch1")
-        if reached is not None and reached - goal["neck_pitch1"] > _NECK_UNHOOK_MIN_DROOP:
+            lift_to({name: round(unhooked[name] + (goal[name] - unhooked[name]) * f) for name in start})
+        least_hold = max(1, round(_NECK_LIFT_HOLD_S * self._fps))
+        reached: int | None = None
+        for frame in range(max(least_hold, round(_NECK_LIFT_TIMEOUT_S * self._fps))):
+            reached = lift_to(goal)
+            if frame + 1 >= least_hold and (
+                reached is None or abs(reached - goal["neck_pitch1"]) <= _NECK_UNHOOK_MIN_DROOP
+            ):
+                break
+        else:
             self._abort_unhook(
                 driver,
                 last,
@@ -1266,6 +1336,7 @@ class Palmimo:
                     " torso plate. Free it by hand, then retry."
                 ),
             )
+        self._abort_unhook_on_latch(driver, watch, last)
         return {**current, **goal}
 
     def _abort_unhook_on_latch(self, driver: ServoDriver, watch: _NeckLatchWatch, last: dict[str, int]) -> None:
