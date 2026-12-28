@@ -418,12 +418,21 @@ with stream.stream() as chunks:
 
 | コンストラクター引数 | デフォルト | 説明 |
 |------------------|---------|-------------|
-| `sample_rate` | 16000 | キャプチャレート（Hz） |
-| `blocksize` | 512 | デバイスから読み取るチャンクあたりのサンプル数 |
+| `sample_rate` | 16000 | プロセッサー、購読者、`record()` が受け取る音声のレート（Hz） |
+| `blocksize` | 512 | `sample_rate` でのチャンクあたりのサンプル数 |
+| `capture_rate` | `None` | デバイスを開くレート（Hz）。`None` は `sample_rate` と同じです。後述を参照してください。 |
 | `device_name_hint` | `None` | 入力デバイス名に対する、大文字・小文字を区別しない部分文字列一致（例: `"ReSpeaker"`）。`None` ならデフォルトの入力デバイスを使います。 |
 | `device_key` | `"default"` | 同じ物理マイクを共有する `Microphone` と協調するための識別子です（後述）。 |
 | `input_stream_factory` | `None` | テスト用の差し替え箇所です。`None` なら実際の `sounddevice.InputStream` を遅延構築します。 |
 | `processors` | `None` | 配信前に各チャンクを順に通す `AudioProcessor` のチェーンです（WAV 入出力）。`None` は「デフォルトでエコー除去」を意味し、`open()` 時に新しい `EchoCanceller` を構築します。未処理の生音声には `processors=[]` を渡してください。プロセッサーが例外を送出すると、そのチャンクは未処理で配信せず、ログを残して破棄します。`sample_rate` 属性がストリーム自身の `sample_rate` と異なるプロセッサーや、チェーンの先頭以外で `capture_channels`（後述の `AudioProcessor` を参照）を宣言するプロセッサーは、デバイスに触れる前に `open()` が拒否します。 |
+
+USB マイクには、ネイティブのレートでしか開けないものがあります。`capture_rate` にそのレートを指定すると、プロセッサーの実行前に、チャンネルごとにローパスフィルターと間引きを適用して `sample_rate` へ変換します。
+
+```python
+mic = MicStream(device_name_hint="USB PnP", capture_rate=48000, processors=[])
+```
+
+`capture_rate` は `sample_rate` の正の整数倍でなければなりません（16000 に対して 48000 や 96000。44100 は未対応です）。それ以外の値では、コンストラクターが `ValueError` を送出します。レートの自動探索は行いません。デバイスがレートを拒否すると、`open()` はデバイスが報告するレートを示すエラーで失敗します。報告されるのはデバイスのデフォルトのレートで、対応する唯一のレートとは限りません。44100 と報告するマイクでも、48000 で開けることがあります。
 
 `processors` を使う場合、配信チャンクの長さは `blocksize` と一致しなくなります。内部でバッファリングする `EchoCanceller` / `Denoiser` などのプロセッサーは、受け取った量より少なく出力したり、ある読み取りに対して何も出力しなかったりします。 Silero VAD の「1 チャンク = 1 ウィンドウ」という前提が成り立つのは、 `processors=[]` の場合だけです。
 
