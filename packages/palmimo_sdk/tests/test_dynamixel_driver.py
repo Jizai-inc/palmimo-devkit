@@ -101,6 +101,7 @@ class FakeBus:
                 "Present_Input_Voltage": 47,
                 "Present_Temperature": 30,
                 "Present_Position": tick if (tick := self.present.get(name)) is not None else NEUTRAL,
+                "Position_Trajectory": NEUTRAL,
                 "Position_P_Gain": 900,
             }
             for name in MOTOR_NAMES
@@ -1074,6 +1075,7 @@ def test_read_telemetry_returns_each_signal_in_its_own_unit() -> None:
         "Present_Velocity": 0,
         "Present_PWM": 0,
         "Present_Position": 2100,
+        "Position_Trajectory": 2200,
         "Present_Input_Voltage": 47,
         "Present_Temperature": 41,
     }
@@ -1102,6 +1104,7 @@ def test_read_telemetry_reads_every_signal_in_one_sweep() -> None:
         "Present_Temperature",
         "Present_Velocity",
         "Present_PWM",
+        "Position_Trajectory",
     }
 
 
@@ -1119,6 +1122,7 @@ def test_read_telemetry_omits_a_motor_that_did_not_answer() -> None:
     assert "leg_1_pitch1" not in telemetry.position
     assert "leg_1_pitch1" not in telemetry.velocity
     assert "leg_1_pitch1" not in telemetry.pwm
+    assert "leg_1_pitch1" not in telemetry.position_trajectory
     assert "leg_1_pitch1" in telemetry.silent
 
 

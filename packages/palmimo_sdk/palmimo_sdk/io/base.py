@@ -46,6 +46,11 @@ class ServoTelemetry:
             in signed deg/s along the servo's rotation direction.
         pwm (Mapping[str, float]): Motor name -> output PWM, in signed percent
             (-100 to 100), with the sign indicating the servo's output direction.
+        position_trajectory (Mapping[str, int]): Motor name -> the position the
+            servo's own motion profile is aiming at this instant (its
+            Position_Trajectory register), raw Dynamixel tick. It trails the
+            written goal by the profile; present position minus this is the
+            servo's tracking error alone.
     """
 
     current: Mapping[str, int] = field(default_factory=dict)
@@ -56,6 +61,7 @@ class ServoTelemetry:
     unreached: tuple[str, ...] = ()
     velocity: Mapping[str, float] = field(default_factory=dict)
     pwm: Mapping[str, float] = field(default_factory=dict)
+    position_trajectory: Mapping[str, int] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
