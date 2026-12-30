@@ -105,11 +105,11 @@ def test_neck_char_keys_move_neck() -> None:
 
     t = _teleop()
     t._update_neck_from_keys({keys["neck_pitch_up"]})
-    assert t._neck_positions["neck_pitch1"] > center
+    assert t._neck_positions["neck_pitch1"] < center  # a tick decrease tips the chin up
 
     t = _teleop()
     t._update_neck_from_keys({keys["neck_pitch_down"]})
-    assert t._neck_positions["neck_pitch1"] < center
+    assert t._neck_positions["neck_pitch1"] > center
 
     t = _teleop()
     t._update_neck_from_keys({keys["neck_yaw_left"]})
@@ -186,7 +186,7 @@ def test_neck_pitch_split_matches_engine_head_total_at_full_deflection() -> None
     t = _teleop()
     keys = t.config.teleop_keys
     for _ in range(2 * t._neck_amplitude // t._neck_step + 2):  # saturate, like set_neck(pitch=1.0)
-        t._update_neck_from_keys({keys["neck_pitch_up"]})
+        t._update_neck_from_keys({keys["neck_pitch_down"]})
     teleop_total = (t._neck_positions["neck_pitch1"] - t._neutral) + MotionEngine.NECK_PITCH2_SIGN * (
         t._neck_positions["neck_pitch2"] - t._neutral
     )
@@ -206,7 +206,7 @@ def test_neck_pitch_split_matches_engine_head_total_at_full_deflection() -> None
 
 def test_neck_pitch_split_matches_engine_head_total_at_full_chin_up_deflection() -> None:
     """The teleop's combined pitch1+pitch2 head angle on the extended chin-up side
-    (the "neck_pitch_down" key, which walks the tick total below center) matches
+    (the "neck_pitch_up" key, which walks the tick total below center) matches
     MotionEngine's own split for set_neck(pitch=-1.0).
 
     Before the chin-up extension, this side reached only NECK_AMPLITUDE_TICKS
@@ -218,7 +218,7 @@ def test_neck_pitch_split_matches_engine_head_total_at_full_chin_up_deflection()
     t = _teleop()
     keys = t.config.teleop_keys
     for _ in range(2 * 2 * t._neck_amplitude // t._neck_step + 2):  # saturate the (doubled) chin-up reach
-        t._update_neck_from_keys({keys["neck_pitch_down"]})
+        t._update_neck_from_keys({keys["neck_pitch_up"]})
     teleop_total = (t._neck_positions["neck_pitch1"] - t._neutral) + MotionEngine.NECK_PITCH2_SIGN * (
         t._neck_positions["neck_pitch2"] - t._neutral
     )
@@ -266,7 +266,7 @@ def test_neck_pitch_split_follows_engine_instance_share_override() -> None:
     t._engine.neck_pitch2_share = 0.0  # the "pitch1 only" sentinel
     keys = t.config.teleop_keys
     for _ in range(2 * t._neck_amplitude // t._neck_step + 2):  # saturate, like set_neck(pitch=1.0)
-        t._update_neck_from_keys({keys["neck_pitch_up"]})
+        t._update_neck_from_keys({keys["neck_pitch_down"]})
     assert t._neck_positions["neck_pitch2"] == t._neutral
 
 
